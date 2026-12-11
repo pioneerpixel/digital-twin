@@ -99,7 +99,7 @@ field for the model's confidence. Options:
 | B | Declaration tool | the model calls `twin_declare(stage, summary, confidence)` before each gated step; the next tool call uses it | no schema changes | two calls per step; ambiguous with parallel tool calls; a stale declaration could apply to the wrong call |
 | C | Parse the model's text | read "sure / not sure" from the assistant message | no schema or tool changes | not tied to a call; free text is exactly what an injection can shape |
 
-Recommendation: **A** ?. It is the only option that ties confidence to one call. Its
+Decision: **A** ✓ (principal, 2026-12-11). It is the only option that ties confidence to one call. Its
 failure modes all end in "not sure" or "block", never in "allow".
 
 #### D2. Configuration file format
@@ -179,7 +179,7 @@ requirement ID as in TWIN-TP-001; integration tests IT-1 to IT-5 on the pinned
 install.
 
 ## Implementation History
-- 2026-12-11: drafted.
+- 2026-12-11: drafted. D1 decided: sidecar argument (A).
 
 ## References
 [1] TWIN-SRS-001, 0.1. [2] TWIN-ARC-001, 0.1, sections 5.2 and 6.1. [3] TWIN-EVAL-001,
