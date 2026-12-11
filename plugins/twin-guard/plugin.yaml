@@ -1,0 +1,9 @@
+# twin-guard: every twin rule as a Hermes Agent plugin (TWIN-ARC-001, 5.2).
+# Manifest fields as parsed by hermes_cli/plugins.py in hermes-agent 0.19.0
+# (sdist sha256 ac986bede64a2785436676c0ea084ec586574f8cb00a9d047e095b435d3e21c0).
+name: twin-guard
+version: "0.0.1"
+description: "Digital twin guard: sanitizer, seen-address rule and ask/act gate (skeleton; no hooks wired yet)."
+author: "Digital Twin project"
+provides_hooks: []
+provides_tools: []
