@@ -1,6 +1,6 @@
 # Technical Design Document: twin-guard hook wiring
 
-Document ID: TWIN-TDD-001 · Version: 0.2 · Date: 2026-12-11 · Status: draft
+Document ID: TWIN-TDD-001 · Version: 0.3 · Date: 2026-12-11 · Status: draft
 Author: {principal.name} · Reviewers: {principal.name}
 Template: templates/design-proposal.md (house template; KEP crosswalk)
 
@@ -197,6 +197,71 @@ trifecta note). The gate decides from `web_search`'s metadata in `twin.toml`:
 Decision: **A** ✓ (principal, 2026-12-11) for version 1. It costs a prompt per search, which suits a
 first version run attended; the decision log will show whether C is worth building.
 
+### 2.6 Decision log writer (added 2026-12-11, version 0.3)
+
+Requirements: TWIN-SR-FN-19 (one `decisions` row per gated step, filled by code except
+stage, summary and confidence), FN-20 (the model can't write verdicts), FN-21 (the
+principal records a verdict), DB-01, DB-02, IF-04, SEC-06. Store: `twin.db`, SQLite,
+written with `sqlite3`, schema in numbered migration files (ADR 0004). Columns as signed
+off in the prompt v0.8 builder notes; attribute names follow the OpenTelemetry GenAI
+semantic conventions at commit e684020119d3 (status: Development), with dots replaced by
+underscores.
+
+**When a row is written.** `pre_tool_call` inserts the row when the gate decides
+(start time, metadata, confidence, choice); `post_tool_call` fills `end_time` and
+`status_code` for the same `tool_call_id`. A step blocked by Hermes or denied by the
+principal also reaches `post_tool_call` (status "blocked"), so every row is closed.
+If the insert fails, `pre_tool_call` blocks the step: no gated step runs unlogged.
+
+**Where each column comes from (all code, except the three marked model):**
+
+| Column | Source |
+|---|---|
+| trace_id, span_id | random W3C Trace Context ids: 16 and 8 bytes as hex (`secrets`); trace scope: decision L1 |
+| parent_span_id | NULL (no planning span yet, builder notes) |
+| start_time, end_time | Unix time in nanoseconds (OpenTelemetry's unit) |
+| status_code | OK if the tool ran, ERROR if it ran and failed, UNSET if it never ran |
+| gen_ai_operation_name | "execute_tool" |
+| gen_ai_agent_id | `agent_id` in `twin.toml` |
+| gen_ai_conversation_id | Hermes `session_id` |
+| gen_ai_request_model | the model Hermes reports in `pre_llm_call` (IF-04) |
+| twin_prompt_version | `[release] version` in `twin.toml` |
+| twin_decision_stage, _summary, _confidence | model, from the sidecar (D1); summary sanitized, at most 300 characters |
+| twin_decision_reversible, _cost, _reaches | tool metadata as the gate read it (NULL when unknown) |
+| twin_decision_choice | the gate's output: allow, block, escalate |
+| twin_decision_propensity | 1.0 (simple rule) |
+| twin_decision_verdict, _verdict_time | principal only (L2); NULL when written |
+
+**Release record (DB-02).** At start, twin-guard writes a `twin_versions` row for the
+configured release (version, semconv commit, model, policy) unless it exists. If Hermes
+later reports a model that differs from the release's model, every tool call is blocked
+until the release is bumped: rows must never claim the wrong release (SEC-11).
+
+**FN-20.** The writer's functions take no verdict arguments, and no tool or hook path
+reaches the verdict columns. The model has no SQL access (terminal and code execution
+disabled, ADR 0001).
+
+#### L1. What one trace covers
+
+Hermes gives each turn (one principal message and the agent's work on it) a `turn_id`,
+and each conversation a `session_id`.
+
+| | Option | Effect |
+|---|---|---|
+| A | One trace per turn; `gen_ai_conversation_id` = session | matches the OpenTelemetry GenAI shape (an agent invocation per request, conversations grouped by id); a task that spans several messages is several traces, joined by conversation id |
+| B | One trace per session | one task (sessions are task-sized, DC-03) is one trace, as note 202612110801 puts it; trace id and conversation id then say the same thing |
+
+Recommendation: **A** ?.
+
+#### L2. How the principal records a verdict
+
+| | Option | For | Against |
+|---|---|---|---|
+| A | A standard-library command-line script run by the principal (`verdict.py <span_id> good|bad`) | entirely outside Hermes, so the model has no path to it | needs a shell on the host |
+| B | A Hermes slash command registered by twin-guard (`/verdict`) | works from any chat gateway, including a phone | runs inside Hermes; relies on Hermes only accepting commands from the allowlisted principal |
+
+Recommendation: **A** ? for version 1; B can be added later on top of the same function.
+
 ## 3. Further Considerations
 
 ### 3.1 Alternatives considered
@@ -224,6 +289,7 @@ requirement ID as in TWIN-TP-001; integration tests IT-1 to IT-5 on the pinned
 install.
 
 ## Implementation History
+- 2026-12-11: section 2.6 (decision log writer) drafted; L1 and L2 open.
 - 2026-12-11: drafted. D1 decided: sidecar argument (A). D2 decided: TOML (A).
 - 2026-12-11: section 2.5 (seen-set filling) drafted; S1 and S2 decided (A, A); implemented with tests.
 - 2026-12-11: wiring implemented in `plugins/twin-guard/` (config, sidecar, label, hooks); unit tests only, not yet run under Hermes.
