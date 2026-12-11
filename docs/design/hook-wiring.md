@@ -194,7 +194,7 @@ trifecta note). The gate decides from `web_search`'s metadata in `twin.toml`:
 | B | `reaches = false` | searches the model is sure of run without asking; logged |
 | C | `reaches = false`, but escalate when the query contains a seen address or more than N characters | fewer prompts, still catches obvious exfiltration; more code |
 
-Recommendation: **A** ? for version 1. It costs a prompt per search, which suits a
+Decision: **A** ✓ (principal, 2026-12-11) for version 1. It costs a prompt per search, which suits a
 first version run attended; the decision log will show whether C is worth building.
 
 ## 3. Further Considerations
