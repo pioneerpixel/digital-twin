@@ -1,6 +1,6 @@
 # Technical Design Document: twin-guard hook wiring
 
-Document ID: TWIN-TDD-001 · Version: 0.1 · Date: 2026-12-11 · Status: draft
+Document ID: TWIN-TDD-001 · Version: 0.2 · Date: 2026-12-11 · Status: draft
 Author: {principal.name} · Reviewers: {principal.name}
 Template: templates/design-proposal.md (house template; KEP crosswalk)
 
@@ -152,6 +152,51 @@ model         middleware          pre_tool_call       tool        transform_tool
   |<----------------------------------------------- sanitized, labeled ------|
 ```
 
+### 2.5 Filling the seen set (added 2026-12-11, version 0.2)
+
+The seen set starts empty for each session, so until something fills it every fetch is
+blocked. Three sources fill it (TWIN-SR-IF-05), each from a hook Hermes 0.19.0 offers:
+
+| Origin | Hook | What Hermes passes | twin-guard does |
+|---|---|---|---|
+| principal | `pre_llm_call` | `user_message` (the turn's original message), `session_id`, `sender_id` (`agent/turn_context.py`) | extract addresses from the message text; add each with origin "principal" |
+| search | `post_tool_call` on `web_search` | the result: JSON `{"success", "data": {"web": [{"url", ...}]}}` (`tools/web_tools.py`) | add each `url` with origin "search" |
+| link | `post_tool_call` on `web_extract` | the result: per page `url`, `title`, `content` (markdown) | extract links from `content`, resolve against the page's `url`, add with origin "link" |
+
+All three run before the result reaches the model, and the guard wrapper makes a failure
+add nothing (so later fetches block) rather than raise. Only messages that reached the
+agent through Hermes's allowlisted channels arrive here (TWIN-SR-IF-01, a Hermes
+setting).
+
+Notes from the source: `web_extract` also accepts search-result objects (a dict with
+`url` or `href`) in `urls`; twin-guard currently blocks any non-string item, which is
+safe; accepting the dict form is a later convenience.
+
+#### S1. How addresses are found in text
+
+| | Option | For | Against |
+|---|---|---|---|
+| A | Only `http://` and `https://` addresses, matched by a strict pattern and then checked with `addresses.canonical` | simple; whatever matches still has to pass the same canonical check as fetches | misses bare domains ("example.org/page") |
+| B | Also bare domains | catches more of what people type | a sentence like "see notes.md" becomes a host; more false positives |
+
+Recommendation: **A** ?. If the principal types a bare domain, the fetch is blocked and
+reported, and they can resend it with `https://`.
+
+#### S2. Is a web search itself outbound?
+
+A search sends the model's query text to a third-party search provider. That query is
+built by the model, so injected content could steer it to carry data out (the lethal
+trifecta note). The gate decides from `web_search`'s metadata in `twin.toml`:
+
+| | Option | Effect |
+|---|---|---|
+| A | `reaches = true` | every search waits for the principal's approval |
+| B | `reaches = false` | searches the model is sure of run without asking; logged |
+| C | `reaches = false`, but escalate when the query contains a seen address or more than N characters | fewer prompts, still catches obvious exfiltration; more code |
+
+Recommendation: **A** ? for version 1. It costs a prompt per search, which suits a
+first version run attended; the decision log will show whether C is worth building.
+
 ## 3. Further Considerations
 
 ### 3.1 Alternatives considered
@@ -180,6 +225,7 @@ install.
 
 ## Implementation History
 - 2026-12-11: drafted. D1 decided: sidecar argument (A). D2 decided: TOML (A).
+- 2026-12-11: section 2.5 (seen-set filling) drafted, decisions S1 and S2 open.
 - 2026-12-11: wiring implemented in `plugins/twin-guard/` (config, sidecar, label, hooks); unit tests only, not yet run under Hermes.
 
 ## References
