@@ -5,11 +5,15 @@ The twin needs a harness: the code around the model that runs tools, enforces si
 the seven security layers and writes the decision log (TWIN-SRS-001). The principal's
 rule is to reuse proven work before building (TWIN-SR-DC-01). Hermes Agent (Nous
 Research, MIT, Python) was evaluated against all 52 requirements (TWIN-EVAL-001).
-Findings: its plugin hooks can block or escalate any tool call and fail closed
-(`pre_tool_call`), replace tool results before the model sees them
+Findings: its plugin hooks can block or escalate any tool call (`pre_tool_call`),
+replace tool results before the model sees them
 (`transform_tool_result`) and replace the model's output before delivery
 (`transform_llm_output`). Memory and skill writes can be staged for the principal's
-review. Tools can be disabled one by one. Conflicts: it loads a user profile (USER.md)
+review. Tools can be disabled one by one. Correction from reading the 0.19.0 source
+(not the docs): a hook callback that raises an error is logged and skipped, so the tool
+runs and the unchanged result reaches the model (fail open). Only an `approve`
+escalation whose approval gate errors, denies or times out is blocked (fail closed).
+No hook timeout was found. Conflicts: it loads a user profile (USER.md)
 into the system prompt; its email gateway auto-replies over SMTP; its default installer
 is `curl | bash`.
 
@@ -24,19 +28,25 @@ plugin, "twin-guard", plus a locked-down `config.yaml`:
   use, delegation, cron and the email gateway; file tools path-checked by twin-guard.
   Hermes's messaging gateways stay available as the principal's interface, with the
   allowlist set to the principal's accounts only (TWIN-SR-IF-01).
+- Every twin-guard hook catches its own errors and fails closed itself: `pre_tool_call`
+  returns block, `transform_tool_result` and `transform_llm_output` return a
+  withheld-content placeholder. twin-guard does not rely on Hermes to fail closed.
 - Install a pinned release from PyPI with hashes, not the install script. Pin the
   plugin's own dependencies the same way.
 
 ## Status
-Proposed (Dec 11, 2026). Accept after a first install confirms the hooks behave as
-documented (block, fail closed, transform), on the pinned version.
+Proposed (Dec 11, 2026). Accept after a first install confirms, on the pinned version,
+that the hooks block, escalate and transform as the source shows, and that twin-guard's
+own error handling fails closed when a hook raises (TWIN-TP-001, IT-1 to IT-4).
 
 ## Consequences
 - Positive: no harness to build; the twin's own code is one plugin, small enough to
-  review in full; security layers sit in hooks that fail closed.
+  review in full; security layers sit in hooks that twin-guard makes fail closed.
 - Negative: the plugin runs inside Hermes's process, so a bug in either can bypass the
   other; Hermes and the plugin must be pinned and reviewed together (Trusting Trust).
   Hook behavior may change between Hermes versions: re-run the twin's test set on every
-  upgrade and bump `twin_prompt_version`.
+  upgrade and bump `twin_prompt_version`. Hermes skips a hook that raises, so a bug
+  in twin-guard's error handling would silently switch a layer off; the catch-all in
+  each hook is safety-critical and tested.
 - Neutral: Hermes's own session store (`state.db`) exists alongside the twin's
   decision log (ADR 0004); the twin's records don't depend on it.
