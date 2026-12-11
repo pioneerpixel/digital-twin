@@ -12,7 +12,8 @@ version 1, with every claim traceable to a saved source and every gated step log
 
 Top quality goals, in order:
 1. **Safe by construction:** nothing leaves without the principal; six of seven
-   security layers are code that fails closed.
+   security layers are code that fails closed (twin-guard's own error handling, not
+   Hermes's).
 2. **Traceable:** sources saved with checksums; decisions logged with context and
    verdict.
 3. **Works the principal's way:** standards first, templates from real documents,
@@ -64,7 +65,8 @@ Out of scope: sending mail, purchases, other people, systems not the principal's
   routing by sensitivity and the decision log are code. The model contributes only
   "sure / not sure", a stage and a summary.
 - **Fail closed:** unknown tool properties count as risky; missing confidence counts as
-  "not sure"; hook errors and timeouts block the call (Hermes behavior).
+  "not sure"; every twin-guard hook catches its own errors and blocks, because Hermes
+  0.19.0 skips a hook that raises (TWIN-EVAL-001, 4.7).
 - **Make writes reversible:** the twin writes only to a git working copy and to its
   own database, so "can be undone" is a fact the gate can check.
 - **Review everything self-written:** notes go to `notes/proposed/`; Hermes memory and

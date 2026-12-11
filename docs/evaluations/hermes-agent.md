@@ -21,7 +21,7 @@ Hermes has the right extension points for the twin's code layers, as plugin hook
 
 | Hook (official docs) | What it can do | Twin layer it carries |
 |---|---|---|
-| `pre_tool_call` | sees tool name and arguments; can block, or escalate to human approval; fails closed on timeout or error | ask/act gate, seen-address rule, path rule, outbound approval |
+| `pre_tool_call` | sees tool name and arguments; can block, or escalate to human approval. In 0.19.0 a callback that raises is skipped (fail open); only an approval gate error fails closed (see 4.7) | ask/act gate, seen-address rule, path rule, outbound approval |
 | `transform_tool_result` | replaces a tool result before the model sees it | sanitizer and untrusted label |
 | `transform_llm_output` | replaces the model's response before delivery | output filter |
 | `post_tool_call` | sees arguments and result | decision log, seen-address set, request log |
@@ -104,6 +104,17 @@ G = gap or unknown, needs checking.
    can show full link addresses (US-01).
 6. Where plugin code runs: hooks run in the agent's own process, so the plugin must be
    pinned and reviewed like Hermes itself (Trusting Trust).
+7. Checked Dec 11, 2026 in the 0.19.0 source (hermes-agent sdist from PyPI, sha256
+   ac986bede64a2785436676c0ea084ec586574f8cb00a9d047e095b435d3e21c0; read, not
+   installed): hooks fail open on error. `invoke_hook` in `hermes_cli/plugins.py`
+   catches a raising callback, logs a warning and drops its result, so a
+   `pre_tool_call` that raises does not block, and a `transform_tool_result` that
+   raises leaves the raw result for the model (`model_tools.py`). Only an `approve`
+   directive whose approval gate errors, denies or times out is blocked
+   (`resolve_pre_tool_block`). Hooks are called synchronously; no timeout was found.
+   This differs from the docs read earlier, which may describe a newer version.
+   Consequence: twin-guard catches its own errors in every hook and fails closed
+   itself (ADR 0001).
 
 ## 5. Warnings worth keeping
 
