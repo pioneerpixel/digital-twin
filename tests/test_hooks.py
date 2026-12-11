@@ -2,6 +2,7 @@
 sanitizer and label as Hermes 0.19.0 calls them, and the fail-closed guard.
 Requirements: FN-15, FN-16, FN-17, IF-05, SEC-01, SEC-02, SEC-05, SEC-10."""
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,6 +19,12 @@ reversible = true
 cost = 0
 reaches = false
 address_args = ["urls"]
+seeds = "links"
+[tools.web_search]
+reversible = true
+cost = 0
+reaches = true
+seeds = "search"
 [tools.send_message]
 reversible = false
 cost = 0
@@ -211,6 +218,64 @@ class TestSEC10FailClosed(unittest.TestCase):
             tg.sidecar.add_to_request = orig
 
 
+class TestIF05Seeding(unittest.TestCase):
+    """TWIN-TDD-001 2.5: the seen set is filled from the principal's message,
+    search results and links on fetched pages."""
+
+    def test_IF_05_principal_message_seeds_then_fetch_allowed(self):
+        ctx, _ = wired()
+        ctx.hooks["pre_llm_call"][0](session_id="s1", user_message=f"please read {URL}.",
+                                     is_first_turn=True, model="m", platform="cli")
+        self.assertIsNone(call(ctx, "web_extract", {"urls": [URL], "twin": SURE}))
+
+    def test_IF_05_hidden_characters_in_message_do_not_hide_an_address(self):
+        ctx, guard = wired()
+        msg = "read https://docs.\u200bexample/article"
+        ctx.hooks["pre_llm_call"][0](session_id="s1", user_message=msg)
+        self.assertIn(URL, guard.seen_for("s1"))
+
+    def test_IF_05_search_results_seed(self):
+        ctx, guard = wired()
+        result = json.dumps({"success": True, "data": {"web": [
+            {"url": URL, "title": "t"}, {"url": 42}, {"title": "no url"}]}})
+        ctx.hooks["post_tool_call"][0](tool_name="web_search", args={"query": "q"},
+                                       result=result, session_id="s1", status="ok")
+        self.assertEqual(dict(guard.seen_for("s1")), {URL: "search"})
+
+    def test_IF_05_links_on_fetched_page_seed(self):
+        ctx, guard = wired()
+        result = json.dumps({"results": [
+            {"url": URL, "content": "see [more](/more) and https://other.example/x"},
+            {"url": "https://bad.example/", "content": "[x](/y)", "error": "timeout"}]})
+        ctx.hooks["post_tool_call"][0](tool_name="web_extract", args={}, result=result,
+                                       session_id="s1", status="ok")
+        self.assertEqual(sorted(guard.seen_for("s1")),
+                         ["https://docs.example/more", "https://other.example/x"])
+
+    def test_IF_05_blocked_or_unconfigured_results_seed_nothing(self):
+        ctx, guard = wired()
+        result = json.dumps({"data": {"web": [{"url": URL}]}})
+        hook = ctx.hooks["post_tool_call"][0]
+        hook(tool_name="web_search", result=result, session_id="s1", status="blocked")
+        hook(tool_name="some_tool", result=result, session_id="s1", status="ok")
+        hook(tool_name="web_search", result="not json", session_id="s1", status="ok")
+        self.assertEqual(len(guard.seen_for("s1")), 0)
+
+    def test_SEC_05_search_always_needs_approval(self):
+        ctx, _ = wired()
+        res = call(ctx, "web_search", {"query": "q", "twin": SURE})
+        self.assertEqual(res["action"], "approve")
+
+    def test_SEC_10_seeding_error_adds_nothing(self):
+        ctx, guard = wired()
+        guard.seen = None                      # any use now raises
+        self.assertIsNone(ctx.hooks["pre_llm_call"][0](session_id="s1",
+                                                      user_message=URL))
+        self.assertIsNone(ctx.hooks["post_tool_call"][0](
+            tool_name="web_search", result=json.dumps({"data": {"web": [{"url": URL}]}}),
+            session_id="s1", status="ok"))
+
+
 class TestRegister(unittest.TestCase):
     def test_SEC_10_missing_config_blocks_every_tool(self):
         ctx = FakeCtx()
@@ -225,7 +290,8 @@ class TestRegister(unittest.TestCase):
         ctx = FakeCtx()
         example = tg.CONFIG_PATH.parent / "twin.example.toml"
         tg.register(ctx, config_path=example)
-        self.assertEqual(sorted(ctx.hooks), ["pre_tool_call", "transform_tool_result"])
+        self.assertEqual(sorted(ctx.hooks), ["post_tool_call", "pre_llm_call",
+                                             "pre_tool_call", "transform_tool_result"])
         self.assertEqual(sorted(ctx.middleware), ["llm_request", "tool_request"])
 
 

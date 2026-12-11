@@ -9,3 +9,10 @@ reversible = true               # read-only fetch
 cost = 0
 reaches = false
 address_args = ["urls"]         # each address must be in the seen set (IF-05)
+seeds = "links"                 # links on fetched pages join the seen set
+
+[tools.web_search]
+reversible = true
+cost = 0
+reaches = true                  # decision S2: every search waits for approval
+seeds = "search"                # result addresses join the seen set

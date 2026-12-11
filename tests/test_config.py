@@ -49,6 +49,12 @@ class TestConfig(unittest.TestCase):
                 with self.assertRaises(config.ConfigError):
                     config.parse(text)
 
+    def test_IF_05_seeds_value_checked(self):
+        self.assertEqual(config.parse('[tools.s]\nseeds = "search"\n')["tools"]["s"]["seeds"],
+                         "search")
+        with self.assertRaises(config.ConfigError):
+            config.parse('[tools.s]\nseeds = "everything"\n')
+
     def test_FN_16_missing_file_is_an_error(self):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(config.ConfigError):

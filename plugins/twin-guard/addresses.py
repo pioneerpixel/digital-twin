@@ -20,6 +20,10 @@ from types import MappingProxyType
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 ORIGINS = ("principal", "search", "link")
+_IN_TEXT = re.compile(r"(?i)\bhttps?://[^\s<>\"'`()\[\]{}]+")
+_MD_LINK = re.compile(r"\]\(\s*<?([^)\s>]+)")
+_HREF = re.compile(r"(?i)\bhref\s*=\s*[\"']([^\"']+)[\"']")
+_TRAILING = ".,;:!?'\""
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 _PCT = re.compile(r"%[0-9a-fA-F]{2}")
 
@@ -82,3 +86,34 @@ def is_allowed(seen, url):
     """True if ``url`` may be fetched: its canonical form is in the seen set."""
     key = canonical(url)
     return key is not None and key in seen
+
+
+def find_in_text(text):
+    """Canonical http(s) addresses written in full in ``text`` (decision S1).
+
+    Bare domains are not addresses here. Trailing sentence punctuation is
+    dropped. Anything that fails ``canonical`` is left out.
+    """
+    if not isinstance(text, str):
+        return []
+    found = []
+    for match in _IN_TEXT.finditer(text):
+        key = canonical(match.group(0).rstrip(_TRAILING))
+        if key is not None and key not in found:
+            found.append(key)
+    return found
+
+
+def links_in_page(page_url, content):
+    """Canonical addresses linked from a fetched page: full addresses in the
+    text, Markdown link targets and HTML href values, resolved against
+    ``page_url``."""
+    if canonical(page_url) is None or not isinstance(content, str):
+        return []
+    found = list(find_in_text(content))
+    for pattern in (_MD_LINK, _HREF):
+        for match in pattern.finditer(content):
+            key = resolve_link(page_url, match.group(1))
+            if key is not None and key not in found:
+                found.append(key)
+    return found

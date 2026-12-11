@@ -179,7 +179,7 @@ safe; accepting the dict form is a later convenience.
 | A | Only `http://` and `https://` addresses, matched by a strict pattern and then checked with `addresses.canonical` | simple; whatever matches still has to pass the same canonical check as fetches | misses bare domains ("example.org/page") |
 | B | Also bare domains | catches more of what people type | a sentence like "see notes.md" becomes a host; more false positives |
 
-Recommendation: **A** ?. If the principal types a bare domain, the fetch is blocked and
+Decision: **A** ✓ (principal, 2026-12-11). If the principal types a bare domain, the fetch is blocked and
 reported, and they can resend it with `https://`.
 
 #### S2. Is a web search itself outbound?
@@ -225,7 +225,7 @@ install.
 
 ## Implementation History
 - 2026-12-11: drafted. D1 decided: sidecar argument (A). D2 decided: TOML (A).
-- 2026-12-11: section 2.5 (seen-set filling) drafted, decisions S1 and S2 open.
+- 2026-12-11: section 2.5 (seen-set filling) drafted; S1 and S2 decided (A, A); implemented with tests.
 - 2026-12-11: wiring implemented in `plugins/twin-guard/` (config, sidecar, label, hooks); unit tests only, not yet run under Hermes.
 
 ## References

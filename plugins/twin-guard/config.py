@@ -14,6 +14,13 @@ Example::
     cost = 0
     reaches = false
     address_args = ["urls"]
+    seeds = "links"                  # links on fetched pages join the seen set
+
+    [tools.web_search]
+    reversible = true
+    cost = 0
+    reaches = true                   # decision S2: every search needs approval
+    seeds = "search"                 # result addresses join the seen set
 """
 
 import math
@@ -22,7 +29,8 @@ import tomllib
 from types import MappingProxyType
 
 TOP_KEYS = {"budget", "tools"}
-TOOL_KEYS = {"reversible", "cost", "reaches", "address_args"}
+TOOL_KEYS = {"reversible", "cost", "reaches", "address_args", "seeds"}
+SEEDS = ("search", "links")
 
 
 class ConfigError(ValueError):
@@ -55,6 +63,9 @@ def parse(text):
         args = meta.get("address_args", [])
         if not (isinstance(args, list) and all(isinstance(a, str) and a for a in args)):
             raise ConfigError(f"tools.{name}.address_args must be a list of names")
+        seeds = meta.get("seeds")
+        if seeds is not None and seeds not in SEEDS:
+            raise ConfigError(f"tools.{name}.seeds must be one of {list(SEEDS)}")
         checked[name] = MappingProxyType(dict(meta, address_args=tuple(args)))
     return MappingProxyType({"budget": budget, "tools": MappingProxyType(checked)})
 

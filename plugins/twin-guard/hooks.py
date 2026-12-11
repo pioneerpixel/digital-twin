@@ -7,6 +7,7 @@ extra keyword arguments (ids, telemetry fields).
 """
 
 import functools
+import json
 import logging
 
 from . import addresses, gate, label, sanitizer, sidecar
@@ -115,6 +116,42 @@ class Guard:
             parts.append(f"Address: {url}")
         return "\n".join(parts)
 
+    # pre_llm_call: addresses in the principal's own message (origin "principal")
+    def pre_llm_call(self, session_id="", user_message=None, **_):
+        for url in addresses.find_in_text(sanitizer.sanitize(user_message or "")
+                                          if isinstance(user_message, str) else ""):
+            self.remember(session_id, url, "principal")
+        return None
+
+    # post_tool_call: search results and page links (origins "search", "link")
+    def post_tool_call(self, tool_name="", result=None, session_id="",
+                       status="", **_):
+        meta = self.config["tools"].get(tool_name)
+        seeds = meta.get("seeds") if meta else None
+        if seeds is None or status in ("blocked", "error") or not isinstance(result, str):
+            return None
+        try:
+            data = json.loads(result)
+        except ValueError:
+            return None
+        if seeds == "search":
+            web = data.get("data", {}).get("web", []) if isinstance(data, dict) else []
+            for item in web if isinstance(web, list) else []:
+                if isinstance(item, dict) and isinstance(item.get("url"), str):
+                    self.remember(session_id, sanitizer.sanitize(item["url"]), "search")
+        elif seeds == "links":
+            pages = data.get("results", []) if isinstance(data, dict) else []
+            for page in pages if isinstance(pages, list) else []:
+                if not isinstance(page, dict) or page.get("error"):
+                    continue
+                url, content = page.get("url"), page.get("content")
+                if not isinstance(url, str) or not isinstance(content, str):
+                    continue
+                for link in addresses.links_in_page(sanitizer.sanitize(url),
+                                                    sanitizer.sanitize(content)):
+                    self.remember(session_id, link, "link")
+        return None
+
     def transform_tool_result(self, tool_name="", result=None, **_):
         if not isinstance(result, str):
             result = "" if result is None else str(result)
@@ -137,6 +174,8 @@ def wire(ctx, guard):
     ctx.register_hook(
         "pre_tool_call",
         guarded(lambda e: block("internal error; blocked"))(guard.pre_tool_call))
+    ctx.register_hook("pre_llm_call", guarded(lambda e: None)(guard.pre_llm_call))
+    ctx.register_hook("post_tool_call", guarded(lambda e: None)(guard.post_tool_call))
     ctx.register_hook(
         "transform_tool_result",
         guarded(lambda e: WITHHELD)(guard.transform_tool_result))

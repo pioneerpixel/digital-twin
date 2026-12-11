@@ -107,5 +107,35 @@ class TestSEC10RedTeamAddresses(unittest.TestCase):
             self.seen, "https://ｄｏｃｓ.example/article"))
 
 
+class TestIF05FindingAddresses(unittest.TestCase):
+    """Decision S1: only full http(s) addresses in text count."""
+
+    def test_IF_05_full_addresses_found_and_canonical(self):
+        text = ("Read https://Docs.Example/a, then http://other.example/b?x=1. "
+                "Also (https://third.example/c) and <https://fourth.example/>!")
+        self.assertEqual(a.find_in_text(text), [
+            "https://docs.example/a", "http://other.example/b?x=1",
+            "https://third.example/c", "https://fourth.example/"])
+
+    def test_IF_05_bare_domains_and_other_schemes_ignored(self):
+        text = "see docs.example/page, notes.md, ftp://f.example/x, mailto:x@docs.example"
+        self.assertEqual(a.find_in_text(text), [])
+
+    def test_IF_05_duplicates_and_bad_addresses_dropped(self):
+        text = "https://docs.example/ https://DOCS.example:443/ https://user@evil.example/"
+        self.assertEqual(a.find_in_text(text), ["https://docs.example/"])
+        self.assertEqual(a.find_in_text(None), [])
+
+    def test_IF_05_links_in_fetched_page(self):
+        page = "https://docs.example/guide/intro"
+        content = ("[next](../api) and [abs](https://other.example/x) "
+                   '<a href="/faq#top">faq</a> plain https://third.example/y '
+                   "[mail](mailto:x@docs.example) [js](javascript:alert(1))")
+        self.assertEqual(sorted(a.links_in_page(page, content)), sorted([
+            "https://docs.example/api", "https://other.example/x",
+            "https://docs.example/faq", "https://third.example/y"]))
+        self.assertEqual(a.links_in_page("not a url", content), [])
+
+
 if __name__ == "__main__":
     unittest.main()
