@@ -239,7 +239,8 @@ until the release is bumped: rows must never claim the wrong release (SEC-11).
 
 **FN-20.** The writer's functions take no verdict arguments, and no tool or hook path
 reaches the verdict columns. The model has no SQL access (terminal and code execution
-disabled, ADR 0001).
+disabled, ADR 0001). Any sidecar key outside stage, summary, confidence and reason
+(for example a model-written verdict) is dropped and logged as a warning.
 
 #### L1. What one trace covers
 
@@ -251,16 +252,20 @@ and each conversation a `session_id`.
 | A | One trace per turn; `gen_ai_conversation_id` = session | matches the OpenTelemetry GenAI shape (an agent invocation per request, conversations grouped by id); a task that spans several messages is several traces, joined by conversation id |
 | B | One trace per session | one task (sessions are task-sized, DC-03) is one trace, as note 202612110801 puts it; trace id and conversation id then say the same thing |
 
-Recommendation: **A** ?.
+Decision: **A** ✓ (principal, 2026-12-11).
 
 #### L2. How the principal records a verdict
 
 | | Option | For | Against |
 |---|---|---|---|
-| A | A standard-library command-line script run by the principal (`verdict.py <span_id> good|bad`) | entirely outside Hermes, so the model has no path to it | needs a shell on the host |
+| A | A standard-library command-line script run by the principal (`verdict.py --db PATH SPAN_ID right|wrong`) | entirely outside Hermes, so the model has no path to it | needs a shell on the host |
 | B | A Hermes slash command registered by twin-guard (`/verdict`) | works from any chat gateway, including a phone | runs inside Hermes; relies on Hermes only accepting commands from the allowlisted principal |
 
-Recommendation: **A** ? for version 1; B can be added later on top of the same function.
+Decision: **both, A as default** ✓ (principal, 2026-12-11). `scripts/verdict.py` always
+works and also lists recent decisions without a verdict (`--list`). `/verdict` calls the
+same function but is registered only when `twin.toml` sets `verdict_command = true`
+(default false). Verdict values are `right` and `wrong` (a CHECK constraint in the
+schema), the author's default, open to change before release ?.
 
 ## 3. Further Considerations
 
@@ -289,7 +294,8 @@ requirement ID as in TWIN-TP-001; integration tests IT-1 to IT-5 on the pinned
 install.
 
 ## Implementation History
-- 2026-12-11: section 2.6 (decision log writer) drafted; L1 and L2 open.
+- 2026-12-11: L2 decided (both, CLI default); decision log writer implemented (`decision_log.py`, migration 0001, `scripts/verdict.py`); 103 unit tests on Python 3.11 to 3.13; not yet run under Hermes.
+- 2026-12-11: section 2.6 (decision log writer) drafted; L1 and L2 open. L1 decided (A).
 - 2026-12-11: drafted. D1 decided: sidecar argument (A). D2 decided: TOML (A).
 - 2026-12-11: section 2.5 (seen-set filling) drafted; S1 and S2 decided (A, A); implemented with tests.
 - 2026-12-11: wiring implemented in `plugins/twin-guard/` (config, sidecar, label, hooks); unit tests only, not yet run under Hermes.

@@ -2,7 +2,7 @@
 # Manifest fields as parsed by hermes_cli/plugins.py in hermes-agent 0.19.0
 # (sdist sha256 ac986bede64a2785436676c0ea084ec586574f8cb00a9d047e095b435d3e21c0).
 name: twin-guard
-version: "0.0.3"
+version: "0.0.4"
 description: "Digital twin guard: sanitizer, untrusted label, seen-address rule and ask/act gate on Hermes hooks."
 author: "Digital Twin project"
 provides_hooks: [pre_llm_call, pre_tool_call, post_tool_call, transform_tool_result]

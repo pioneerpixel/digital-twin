@@ -14,6 +14,13 @@ hooks, config = tg.hooks, tg.config
 
 CFG = config.parse("""
 budget = 0
+agent_id = "twin"
+db_path = "twin.db"
+[release]
+version = "0.1.0"
+semconv_commit = "e684020119d3"
+model = "test-model"
+policy = "simple rule"
 [tools.web_extract]
 reversible = true
 cost = 0
@@ -44,10 +51,23 @@ class FakeCtx:
     def register_middleware(self, kind, cb):
         self.middleware.setdefault(kind, []).append(cb)
 
+    def register_command(self, name, handler, **_):
+        self.commands = getattr(self, "commands", {})
+        self.commands[name] = handler
 
-def wired():
-    ctx, guard = FakeCtx(), hooks.Guard(CFG)
+
+def new_db():
+    conn = tg.decision_log.open_db(":memory:")
+    tg.decision_log.record_release(conn, CFG["release"])
+    return conn
+
+
+def wired(model="test-model"):
+    ctx, guard = FakeCtx(), hooks.Guard(CFG, new_db())
     hooks.wire(ctx, guard)
+    if model:
+        for s in ("s1", "other"):
+            ctx.hooks["pre_llm_call"][0](session_id=s, user_message="", model=model)
     return ctx, guard
 
 
@@ -172,6 +192,7 @@ class TestSEC10FailClosed(unittest.TestCase):
         ctx, guard = wired()
         guard.config = None                       # any use now raises
         guard.pending = None
+        guard.seen = None
         return ctx
 
     def test_SEC_10_pre_tool_call_error_blocks(self):
@@ -225,7 +246,7 @@ class TestIF05Seeding(unittest.TestCase):
     def test_IF_05_principal_message_seeds_then_fetch_allowed(self):
         ctx, _ = wired()
         ctx.hooks["pre_llm_call"][0](session_id="s1", user_message=f"please read {URL}.",
-                                     is_first_turn=True, model="m", platform="cli")
+                                     is_first_turn=True, model="test-model", platform="cli")
         self.assertIsNone(call(ctx, "web_extract", {"urls": [URL], "twin": SURE}))
 
     def test_IF_05_hidden_characters_in_message_do_not_hide_an_address(self):
@@ -288,8 +309,12 @@ class TestRegister(unittest.TestCase):
 
     def test_register_with_valid_config_wires_all_four(self):
         ctx = FakeCtx()
-        example = tg.CONFIG_PATH.parent / "twin.example.toml"
-        tg.register(ctx, config_path=example)
+        with tempfile.TemporaryDirectory() as d:
+            cfg = Path(d) / "twin.toml"
+            cfg.write_text((tg.CONFIG_PATH.parent / "twin.example.toml").read_text())
+            tg.register(ctx, config_path=cfg)
+            self.assertTrue((Path(d) / "twin.db").is_file())
+        self.assertFalse(hasattr(ctx, "commands"))
         self.assertEqual(sorted(ctx.hooks), ["post_tool_call", "pre_llm_call",
                                              "pre_tool_call", "transform_tool_result"])
         self.assertEqual(sorted(ctx.middleware), ["llm_request", "tool_request"])

@@ -3,6 +3,15 @@
 # Tools not listed here count as irreversible, costly and reaching people (FN-16).
 
 budget = 0                      # spend budget; any cost above it needs approval
+agent_id = "twin"               # gen_ai_agent_id in the decision log
+db_path = "twin.db"             # decision log; relative paths are next to this file
+verdict_command = false         # true adds /verdict in Hermes; verdict.py always works
+
+[release]                       # recorded in twin_versions; bump on any change
+version = "0.1.0"
+semconv_commit = "e684020119d3d248cc9c9bebd2c822d7460354de"
+model = "provider/model-name"   # must equal the model Hermes reports, or tools block
+policy = "simple rule"
 
 [tools.web_extract]
 reversible = true               # read-only fetch
