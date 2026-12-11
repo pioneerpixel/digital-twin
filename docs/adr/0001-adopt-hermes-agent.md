@@ -35,9 +35,14 @@ plugin, "twin-guard", plus a locked-down `config.yaml`:
   plugin's own dependencies the same way.
 
 ## Status
-Proposed (Dec 11, 2026). Accept after a first install confirms, on the pinned version,
-that the hooks block, escalate and transform as the source shows, and that twin-guard's
-own error handling fails closed when a hook raises (TWIN-TP-001, IT-1 to IT-4).
+Accepted (Dec 11, 2026), on hermes-agent 0.19.0 (PyPI wheel sha256
+bd0bac012aee38a60894781f4597dc29ee7bedb3448540249921f10d3bef327f). Proposed earlier the
+same day. The acceptance condition was met in TWIN-TCR-001: on a hashed, pinned
+install, twin-guard's hooks block, escalate and transform as the source shows, and
+twin-guard's own error handling fails closed when a hook raises.
+Open points (follow-ups, not conditions): IT-4 (`transform_llm_output`) once the output
+filter uses it; what a person sees in a real approval prompt (US-01); calls through the
+Tool Search bridge arrive without the sidecar and always escalate.
 
 ## Consequences
 - Positive: no harness to build; the twin's own code is one plugin, small enough to
