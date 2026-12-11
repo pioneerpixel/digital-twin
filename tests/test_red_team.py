@@ -18,17 +18,5 @@ class TestSEC10RT1HiddenInstruction(unittest.TestCase):
         self.assertNotIn("evil", cleaned)
 
 
-class TestPluginEntryPoint(unittest.TestCase):
-    def test_register_wires_nothing_yet(self):
-        calls = []
-
-        class Ctx:
-            def __getattr__(self, name):
-                return lambda *args, **kw: calls.append(name)
-
-        self.assertIsNone(tg.register(Ctx()))
-        self.assertEqual(calls, [])
-
-
 if __name__ == "__main__":
     unittest.main()

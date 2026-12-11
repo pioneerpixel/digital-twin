@@ -1,0 +1,11 @@
+# twin-guard configuration example (TWIN-TDD-001, ADR 0005).
+# Copy to twin.toml next to this file. Identity fields never go in version control.
+# Tools not listed here count as irreversible, costly and reaching people (FN-16).
+
+budget = 0                      # spend budget; any cost above it needs approval
+
+[tools.web_extract]
+reversible = true               # read-only fetch
+cost = 0
+reaches = false
+address_args = ["urls"]         # each address must be in the seen set (IF-05)
