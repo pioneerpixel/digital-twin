@@ -145,7 +145,7 @@ only this section and the config change.
 
 | ADR | Title | Status |
 |---|---|---|
-| 0001 | Adopt Hermes Agent as the harness, extended by one plugin | proposed |
+| 0001 | Adopt Hermes Agent as the harness, extended by one plugin | accepted |
 | 0002 | Model access for version 1 (Nemotron 3.5 Super VL, free route) | proposed |
 | 0003 | Run on a small existing host as its own user (interim; VPS later) | proposed |
 | 0004 | Store the decision log in SQLite | proposed |
