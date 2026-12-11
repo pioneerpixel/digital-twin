@@ -1,0 +1,189 @@
+# Technical Design Document: twin-guard hook wiring
+
+Document ID: TWIN-TDD-001 · Version: 0.1 · Date: 2026-12-11 · Status: draft
+Author: {principal.name} · Reviewers: {principal.name}
+Template: templates/design-proposal.md (house template; KEP crosswalk)
+
+Draft markers: "?" = not yet confirmed by the principal; a check mark = confirmed.
+Hermes facts below come from the hermes-agent 0.19.0 source (PyPI sdist, sha256
+ac986bede64a2785436676c0ea084ec586574f8cb00a9d047e095b435d3e21c0), read but not
+installed or run. Anything that depends on running it is marked "?" and listed in 3.2.
+
+## 1. Context and objectives
+
+### 1.1 Introduction
+twin-guard's rules exist as pure, tested functions (sanitizer, ask/act gate,
+seen-address rule). This document designs how they are attached to Hermes, so that
+every tool call and tool result passes through them and an internal error never
+switches a layer off. Two questions have no answer in the earlier documents and are
+decided here: how the model's "sure / not sure" reaches the gate (D1), and the format
+of twin-guard's configuration file (D2).
+
+### 1.2 Goals & Non-Goals
+Goals:
+- Wire the gate and the seen-address rule into `pre_tool_call`, the sanitizer and
+  untrusted label into `transform_tool_result`, and seed the seen set from
+  `post_tool_call`.
+- Every hook fails closed by its own code (Hermes 0.19.0 skips a hook that raises;
+  TWIN-EVAL-001, 4.7).
+- Give the model a defined, per-call way to supply stage, summary and confidence
+  (TWIN-SR-FN-15, FN-17, FN-19).
+- Load configuration with the Python standard library only.
+
+Non-Goals:
+- The decision log writer, the output filter, the redactor and the router (later
+  documents; their hooks are named here only so the layout leaves room for them).
+- The twin's own tools (`save_source`, `propose_note`, `write_draft`,
+  `pick_template`).
+
+### 1.3 Success Evaluation
+- Unit tests for each hook function, called with the keyword arguments Hermes 0.19.0
+  passes, including a forced internal error (must block or withhold).
+- Integration tests IT-1 to IT-5 of TWIN-TP-001 pass on the pinned install.
+- Requirements exercised: FN-15 to FN-17, IF-05, SEC-01, SEC-02, SEC-05, SEC-10.
+
+## 2. Proposed solution
+
+### 2.1 System Architecture Overview
+```
+model --tool call--> [tool_request middleware]  strip `twin` sidecar, keep it by tool_call_id
+                     [pre_tool_call]            address/path rules -> gate -> allow | block | approve
+                     tool runs (if allowed or approved)
+                     [post_tool_call]           (later) log row; add links to the seen set
+                     [transform_tool_result]    sanitize, label untrusted -> model
+model <--------------------------------------- result
+```
+Hermes plugin API used (0.19.0 source): `ctx.register_hook(name, callback)`,
+`ctx.register_middleware(kind, callback)` (kinds `tool_request`, `llm_request`).
+
+### 2.2 Component Details
+
+**Hook guard.** One wrapper, `guarded(fallback)`, around every callback: it calls the
+callback and, on any `Exception`, returns the fallback instead of raising:
+- `pre_tool_call`: `{"action": "block", "message": "twin-guard: internal error; blocked"}`
+- `transform_tool_result`: a fixed placeholder, "[twin-guard: result withheld after an
+  internal error]"
+- middleware: the unchanged payload is not safe for the strip step (see D1), so the
+  `tool_request` fallback replaces the arguments with a marker that makes
+  `pre_tool_call` block.
+The guard is the safety-critical piece; it gets its own tests.
+
+**pre_tool_call(tool_name, args, tool_call_id, ...)**
+1. Look up the tool's metadata in configuration: `reversible`, `cost`, `reaches`.
+   An unlisted tool gets none, so the gate treats it as risky (FN-16).
+2. Rules: for web tools, the target address must be in the seen set (IF-05); for file
+   tools, the path rule (IF-09, later). Any violation gives `block` with the reason.
+3. Gate: `decide(metadata, confidence, budget)` gives allow or escalate; escalate is
+   returned as `{"action": "approve", "message": ...}` so Hermes asks the principal.
+4. Allow returns `None` (Hermes proceeds).
+
+**transform_tool_result(tool_name, result, ...)** returns
+`label(sanitize(result))`. The label wraps content as untrusted and escapes any
+closing marker inside it (TC-SEC-02, RT-8). The label format is part of this work.
+
+**post_tool_call (later)**: links from a fetched page join the seen set with origin
+"link"; search results with origin "search". Messages from the principal add origin
+"principal" (which hook sees them is a check, 3.2).
+
+**State.** The seen set and the per-call sidecars live in one in-memory object per
+Hermes session (keyed by `session_id`). Nothing is persisted in this step.
+
+#### D1. How "sure / not sure" reaches the gate
+
+Hermes gives `pre_tool_call` only the tool name, the arguments and ids. There is no
+field for the model's confidence. Options:
+
+| | Option | How | For | Against |
+|---|---|---|---|---|
+| A | Sidecar argument | `llm_request` middleware adds an optional `twin` object (stage, summary, confidence) to every tool's parameter schema; `tool_request` middleware removes it from the arguments and keeps it by `tool_call_id` for `pre_tool_call` | per call, so each decision row gets its own stage, summary and confidence (FN-19); missing means "not sure" (FN-17) | changes every schema the model sees; if removal fails, the tool gets an unknown argument (the guard blocks instead); provider strict-schema modes ? |
+| B | Declaration tool | the model calls `twin_declare(stage, summary, confidence)` before each gated step; the next tool call uses it | no schema changes | two calls per step; ambiguous with parallel tool calls; a stale declaration could apply to the wrong call |
+| C | Parse the model's text | read "sure / not sure" from the assistant message | no schema or tool changes | not tied to a call; free text is exactly what an injection can shape |
+
+Recommendation: **A** ?. It is the only option that ties confidence to one call. Its
+failure modes all end in "not sure" or "block", never in "allow".
+
+#### D2. Configuration file format
+
+ADR 0005 names `twin.yaml`, but YAML has no parser in the Python standard library.
+
+| | Option | Standard and status | For | Against |
+|---|---|---|---|---|
+| A | TOML, `twin.toml`, read with `tomllib` | TOML 1.0.0, a released specification (toml.io); `tomllib` in Python 3.11+ parses TOML 1.0.0 (Python 3.13 docs) | standard library; comments allowed; typed values (booleans, numbers) | ADR 0005 changes; read-only parser (twin-guard never writes config, so fine) |
+| B | JSON, `twin.json`, read with `json` | RFC 8259, IETF Internet Standard (STD 90) | standard library; strict | no comments, so settings can't carry their reasons |
+| C | YAML through PyYAML, which Hermes already depends on | YAML 1.2.2 spec; PyYAML implements YAML 1.1 | keeps ADR 0005 as written; no new install | depends on Hermes's dependency, not ours; YAML 1.1 surprises (`no` becomes false) |
+| D | Our own parser for a YAML subset | none | keeps the name | custom parser in a security layer |
+
+Recommendation: **A** ?. TOML's typed booleans matter here: `reversible = true` can't
+be a string by mistake, which keeps FN-16 simple. I haven't checked whether a TOML
+version newer than 1.0.0 has been released.
+
+Example, under option A:
+```toml
+budget = 0                       # spend budget; above this is costly
+
+[tools.web_extract]              # metadata per tool; unlisted tools count as risky
+reversible = true
+cost = 0
+reaches = false
+address_rule = true              # target must be in the seen set
+```
+
+### 2.3 Security & Privacy
+- Trust boundary: everything the model sends (arguments, the D1 sidecar) is untrusted
+  input to the gate. The sidecar can only lower the bar to "allow" for a step that is
+  already reversible, free and reaching no one; it can never raise a risky step.
+- The plugin runs inside Hermes's process (ADR 0001): a bug in either can bypass the
+  other. The guard wrapper is the mitigation for twin-guard's own bugs, and the pinned
+  version plus IT tests are the mitigation for Hermes changes.
+- Middleware errors also fail open in 0.19.0 (`invoke_middleware` catches them, the
+  same pattern as hooks). The guard covers ours.
+- No identity or secrets pass through these hooks; configuration holds identity but is
+  never sent to the model (DC-02).
+
+### 2.4 Sequence Diagram(s)
+```
+model         middleware          pre_tool_call       tool        transform_tool_result
+  |-- call+twin -->|                     |                |                  |
+  |                |-- args (no twin) -->|                |                  |
+  |                |   twin kept by id   |-- rules        |                  |
+  |                |                     |-- gate         |                  |
+  |                |                     |-- None ------->|                  |
+  |                |                     |                |-- result ------->|
+  |<----------------------------------------------- sanitized, labeled ------|
+```
+
+## 3. Further Considerations
+
+### 3.1 Alternatives considered
+D1 B and C, and D2 B to D, above. Also considered: wrapping each tool's handler
+instead of using hooks (`tool_execution` middleware). Rejected for now because the
+approval escalation lives in `pre_tool_call`.
+
+### 3.2 Risks and Trade-offs
+To check on the pinned install (not readable from source alone):
+- Whether every enabled tool path calls `tool_request` middleware and `pre_tool_call`
+  (IT-5), including tools run in parallel.
+- Whether the provider accepts the D1 sidecar in tool schemas, and whether built-in
+  tools reject unknown arguments (no schema validation of arguments was found in
+  `model_tools.py`) ?.
+- Whether `tool_call_id` is always set and unique, since D1 keys on it.
+- Which hook, if any, sees the principal's own messages (for origin "principal").
+
+### 3.3 Future Goals
+Log writer (FN-19 to FN-21), output filter (SEC-03), redactor (SEC-13), router
+(SEC-12), the twin's own tools, and persistence of the seen set across restarts.
+
+## Test Plan
+Unit tests per hook function and for the guard (forced exceptions), named by
+requirement ID as in TWIN-TP-001; integration tests IT-1 to IT-5 on the pinned
+install.
+
+## Implementation History
+- 2026-12-11: drafted.
+
+## References
+[1] TWIN-SRS-001, 0.1. [2] TWIN-ARC-001, 0.1, sections 5.2 and 6.1. [3] TWIN-EVAL-001,
+0.1, section 4. [4] ADR 0001 and 0005. [5] TWIN-TP-001, 0.1. [6] hermes-agent 0.19.0
+source: `hermes_cli/plugins.py`, `hermes_cli/middleware.py`, `model_tools.py`.
+[7] TOML v1.0.0, toml.io (not yet saved). [8] Python 3.13 docs, `tomllib` (not yet
+saved). [9] RFC 8259 (not yet saved).
