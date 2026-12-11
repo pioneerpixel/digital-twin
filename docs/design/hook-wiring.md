@@ -113,7 +113,7 @@ ADR 0005 names `twin.yaml`, but YAML has no parser in the Python standard librar
 | C | YAML through PyYAML, which Hermes already depends on | YAML 1.2.2 spec; PyYAML implements YAML 1.1 | keeps ADR 0005 as written; no new install | depends on Hermes's dependency, not ours; YAML 1.1 surprises (`no` becomes false) |
 | D | Our own parser for a YAML subset | none | keeps the name | custom parser in a security layer |
 
-Recommendation: **A** ?. TOML's typed booleans matter here: `reversible = true` can't
+Decision: **A** ✓ (principal, 2026-12-11); ADR 0005 amended. TOML's typed booleans matter here: `reversible = true` can't
 be a string by mistake, which keeps FN-16 simple. I haven't checked whether a TOML
 version newer than 1.0.0 has been released.
 
@@ -179,7 +179,7 @@ requirement ID as in TWIN-TP-001; integration tests IT-1 to IT-5 on the pinned
 install.
 
 ## Implementation History
-- 2026-12-11: drafted. D1 decided: sidecar argument (A).
+- 2026-12-11: drafted. D1 decided: sidecar argument (A). D2 decided: TOML (A).
 
 ## References
 [1] TWIN-SRS-001, 0.1. [2] TWIN-ARC-001, 0.1, sections 5.2 and 6.1. [3] TWIN-EVAL-001,

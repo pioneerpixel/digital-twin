@@ -80,7 +80,7 @@ Out of scope: sending mail, purchases, other people, systems not the principal's
 |---|---|---|
 | Hermes Agent (pinned) | agent loop, model calls, tool registry, gateways, approval prompts | upstream, configured (ADR 0001) |
 | twin-guard plugin | every twin rule and tool | our code |
-| Configuration | Hermes `config.yaml`; secrets `.env`; twin `twin.yaml` | ADR 0005 |
+| Configuration | Hermes `config.yaml`; secrets `.env`; twin `twin.toml` | ADR 0005 |
 | Knowledge repository | sources, notes, proposed notes, templates, scripts | git working copy |
 | Decision log | `decisions`, `twin_versions`, voice verdicts | `twin.db` (ADR 0004) |
 | System prompt | how the twin works and writes | draft v0.8 |
@@ -118,7 +118,7 @@ the address rule blocks it (not in the seen set), the log records it, and the tw
 reports it.
 
 ### 6.3 Startup
-Hermes loads the pinned config and twin-guard; twin-guard loads `twin.yaml`, opens
+Hermes loads the pinned config and twin-guard; twin-guard loads `twin.toml`, opens
 `twin.db`, records the release in `twin_versions` if new, and refuses to start if a
 required setting is missing (fail closed).
 
