@@ -1,0 +1,64 @@
+"""Tests for twin.toml parsing (ADR 0005; TWIN-TDD-001 D2; FN-16 support)."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests._load import load
+
+config = load().config
+
+GOOD = """
+budget = 0
+[tools.web_extract]
+reversible = true
+cost = 0
+reaches = false
+address_args = ["urls"]
+"""
+
+
+class TestConfig(unittest.TestCase):
+    def test_FN_16_good_file_parses_and_keeps_raw_values(self):
+        cfg = config.parse(GOOD)
+        self.assertEqual(cfg["budget"], 0)
+        meta = cfg["tools"]["web_extract"]
+        self.assertIs(meta["reversible"], True)
+        self.assertEqual(meta["address_args"], ("urls",))
+
+    def test_FN_16_quoted_boolean_stays_a_string(self):
+        cfg = config.parse('[tools.t]\nreversible = "true"\n')
+        self.assertEqual(cfg["tools"]["t"]["reversible"], "true")
+
+    def test_FN_16_unknown_keys_rejected(self):
+        for text in ("budgett = 0", '[tools.t]\nreversable = true\n'):
+            with self.subTest(text=text):
+                with self.assertRaises(config.ConfigError):
+                    config.parse(text)
+
+    def test_FN_15_budget_must_be_valid(self):
+        for text in ("budget = -1", 'budget = "0"', "budget = true", "budget = nan"):
+            with self.subTest(text=text):
+                with self.assertRaises(config.ConfigError):
+                    config.parse(text)
+
+    def test_FN_16_bad_shapes_rejected(self):
+        for text in ("tools = 1", "[tools]\nt = 1\n", '[tools.t]\naddress_args = "urls"\n',
+                     '[tools.t]\naddress_args = [""]\n', "not toml ="):
+            with self.subTest(text=text):
+                with self.assertRaises(config.ConfigError):
+                    config.parse(text)
+
+    def test_FN_16_missing_file_is_an_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(config.ConfigError):
+                config.load(Path(d) / "twin.toml")
+
+    def test_FN_16_result_is_read_only(self):
+        cfg = config.parse(GOOD)
+        with self.assertRaises(TypeError):
+            cfg["tools"]["web_extract"]["reversible"] = False
+
+
+if __name__ == "__main__":
+    unittest.main()

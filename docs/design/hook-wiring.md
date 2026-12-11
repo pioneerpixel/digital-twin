@@ -180,6 +180,7 @@ install.
 
 ## Implementation History
 - 2026-12-11: drafted. D1 decided: sidecar argument (A). D2 decided: TOML (A).
+- 2026-12-11: wiring implemented in `plugins/twin-guard/` (config, sidecar, label, hooks); unit tests only, not yet run under Hermes.
 
 ## References
 [1] TWIN-SRS-001, 0.1. [2] TWIN-ARC-001, 0.1, sections 5.2 and 6.1. [3] TWIN-EVAL-001,

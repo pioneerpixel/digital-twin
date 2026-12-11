@@ -3,18 +3,28 @@
 Layout follows hermes-agent 0.19.0 (hermes_cli/plugins.py): a directory plugin
 holds ``plugin.yaml`` and an ``__init__.py`` with ``register(ctx)``. Hermes
 imports it by path as ``hermes_plugins.<slug>``, so modules here use relative
-imports.
-
-Skeleton stage: the rules are pure functions in their own modules, each with
-tests. ``register`` wires no hooks yet; hook wiring is the next step, after the
-pinned-install checks for ADR 0001.
+imports. Wiring follows TWIN-TDD-001.
 """
 
-from . import addresses, gate, sanitizer  # noqa: F401  (re-exported for callers)
+import logging
+import pathlib
 
-__all__ = ["addresses", "gate", "sanitizer", "register"]
+from . import addresses, config, gate, hooks, label, sanitizer, sidecar  # noqa: F401
+
+__all__ = ["addresses", "config", "gate", "hooks", "label", "sanitizer",
+           "sidecar", "register", "CONFIG_PATH"]
+
+CONFIG_PATH = pathlib.Path(__file__).resolve().parent / "twin.toml"
+log = logging.getLogger("twin_guard")
 
 
-def register(ctx):
-    """Hermes entry point. Wires nothing yet (see module docstring)."""
+def register(ctx, config_path=None):
+    """Hermes entry point. On a configuration error, block every tool call."""
+    try:
+        cfg = config.load(config_path or CONFIG_PATH)
+    except config.ConfigError as exc:
+        log.error("twin-guard: %s", exc)
+        ctx.register_hook("pre_tool_call", hooks.config_error_block(str(exc)))
+        return None
+    hooks.wire(ctx, hooks.Guard(cfg))
     return None
