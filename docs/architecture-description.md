@@ -122,11 +122,11 @@ required setting is missing (fail closed).
 
 ## 7. Deployment View
 
-Interim (ADR 0003): a small Arm single-board computer running Linux. A dedicated OS
-user `twin` owns its own Hermes home, `twin.db` and the knowledge repository's working
-copy; the existing agent instance on that host runs under its own user, untouched. The
-model runs at the provider. Planned: move to a VPS later; only this section and the
-config change.
+Interim (ADR 0003): an existing host; its hardware details are kept outside this
+repository. A dedicated OS user `twin` owns its own Hermes home, `twin.db` and the
+knowledge repository's working copy; the existing agent instance on that host runs under
+its own user, untouched. The model runs at the provider. Planned: move to a VPS later;
+only this section and the config change.
 
 ## 8. Cross-cutting Concepts
 

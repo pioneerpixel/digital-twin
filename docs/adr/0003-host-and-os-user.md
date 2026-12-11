@@ -1,13 +1,14 @@
 # ADR 0003: Run the twin on a small existing host, as its own user (interim)
 
 ## Context
-The host is a small Arm single-board computer running Linux that already runs another
-agent instance. ✓ With a spend budget of 0, a paid VPS is out for version 1. A Hermes
-instance with default settings writes memory freely and loads a user profile (USER.md)
-into every system prompt, so an existing instance may hold identity and private data.
-The twin must keep identity out of the model's context (TWIN-SR-DC-02) and must review
-its self-written state (DC-04). Secondary write-ups stress OS-level isolation as the
-strongest boundary for an agent. The host has no GPU suited to running large models.
+The host is an existing machine that already runs another agent instance; its hardware
+details are kept outside this repository. ✓ With a spend budget of 0, a paid VPS is out
+for version 1. A Hermes instance with default settings writes memory freely and loads a
+user profile (USER.md) into every system prompt, so an existing instance may hold
+identity and private data. The twin must keep identity out of the model's context
+(TWIN-SR-DC-02) and must review its self-written state (DC-04). Secondary write-ups
+stress OS-level isolation as the strongest boundary for an agent. The host cannot run
+large models locally.
 
 ## Decision
 We will run the twin on that same host, under a dedicated OS user with its own
