@@ -147,7 +147,10 @@ class Guard:
             violations, gate.decide(dict(meta) if meta else None, confidence,
                                     self.config["budget"]))
         if decision is gate.Decision.BLOCK:
-            return decision, block(f"{tool_name}: " + "; ".join(violations))
+            msg = f"{tool_name}: " + "; ".join(violations)
+            if any(v.startswith("address not seen") for v in violations):
+                msg += NOT_SEEN_HINT
+            return decision, block(msg)
         if decision is gate.Decision.ALLOW:
             return decision, None
         text = self._approval_text(tool_name, meta, side, shown)
@@ -235,7 +238,13 @@ class Guard:
     def transform_tool_result(self, tool_name="", result=None, **_):
         if not isinstance(result, str):
             result = "" if result is None else str(result)
-        return label.label(sanitizer.sanitize(result), f"tool:{tool_name}")
+        return label.label(sanitizer.sanitize(sanitizer.decode_json_escapes(result)),
+                           f"tool:{tool_name}")
+
+
+NOT_SEEN_HINT = (". Only addresses the person wrote in full, search results and links "
+                 "on pages already fetched can be opened. Don't guess other addresses; "
+                 "ask the person for the exact address.")
 
 
 def verdict_command(conn):

@@ -16,9 +16,12 @@ Rules, in order:
 Accepted losses (builder notes): subdivision flags, ZWJ and ZWNJ in Indic
 and Persian text, and bidi controls.
 
+``decode_json_escapes`` runs first on tool results (TWIN-TCR-003).
+
 Not here yet: "convert to visible text" (HTML to text) runs before this.
 """
 
+import json
 import unicodedata as u
 
 ZWJ, VS15, VS16 = "‍", "︎", "️"
@@ -55,3 +58,17 @@ def strip_invisible(text):
 
 
 sanitize = strip_invisible
+
+
+def decode_json_escapes(text):
+    """A tool result that is JSON may carry characters as ``\\uXXXX`` escapes,
+    which ``strip_invisible`` can't see (found in TWIN-TCR-003). Return the
+    same JSON with escapes decoded, lone surrogates dropped; other text as is."""
+    if not isinstance(text, str) or "\\u" not in text:
+        return text
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return text
+    out = json.dumps(data, ensure_ascii=False)
+    return "".join(ch for ch in out if not 0xD800 <= ord(ch) <= 0xDFFF)
