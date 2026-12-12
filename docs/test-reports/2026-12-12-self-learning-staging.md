@@ -13,8 +13,8 @@ ISO/IEC/IEEE 29119-3:2021, 7.4; UNCONFIRMED)
 
 ## 1. Introduction and scope  (29119-3 7.4.1)
 Tests TWIN-TDD-001 0.7, section 2.11 (TC-DC-04):
-- twin-guard refuses to start while background review or the curator is on, or while
-  `memory.write_approval` / `skills.write_approval` is off;
+- twin-guard refuses to start while `memory.write_approval` / `skills.write_approval`
+  is off (the curator check is unit-tested; W2 B later allowed background review);
 - with write approval on, a memory or skill write passes twin-guard and is staged by
   Hermes, not saved, both from a foreground turn and from Hermes's own background
   review.

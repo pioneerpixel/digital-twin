@@ -45,31 +45,17 @@ def _section(cfg, name):
     return value if isinstance(value, dict) else {}
 
 
-def _nudge_on(section, key):
-    """Hermes 0.19.0 (agent/agent_init.py) runs ``int(value)`` with a default of 10
-    and keeps 10 if that fails; the review starts only when the result is above 0."""
-    try:
-        return int(section.get(key, 10)) > 0
-    except (TypeError, ValueError, OverflowError):
-        return True
-
-
 def self_learning_on(hermes_config):
-    """Hermes features that write memory or skills without the principal's review
-    and are on (TWIN-TDD-001 2.11). Each test mirrors how Hermes 0.19.0 reads
-    the setting, so a value Hermes treats as on is never taken for off."""
+    """Hermes features that write without passing twin-guard and are on
+    (TWIN-TDD-001 2.11). Background review is allowed (decision W2 B): its writes
+    pass twin-guard and are staged, since write approval is required too. The
+    curator stays off: its fixed pass archives skills without hooks."""
     cfg = hermes_config if isinstance(hermes_config, dict) else {}
-    on = []
-    # Background review: agent/turn_finalizer.py starts it when a nudge interval is > 0.
-    if _nudge_on(_section(cfg, "memory"), "nudge_interval"):
-        on.append("memory.nudge_interval")
-    if _nudge_on(_section(cfg, "skills"), "creation_nudge_interval"):
-        on.append("skills.creation_nudge_interval")
-    # Curator: agent/curator.py is_enabled() is bool(enabled), default True, so
-    # only a false-like value (false, 0, null, empty) turns it off. "false" is on.
+    # agent/curator.py is_enabled() is bool(enabled), default True, so only a
+    # false-like value (false, 0, null, empty) turns it off. "false" is on.
     if bool(_section(cfg, "curator").get("enabled", True)):
-        on.append("curator.enabled")
-    return on
+        return ["curator.enabled"]
+    return []
 
 
 _APPROVAL_ON = {"on", "true", "yes", "1", "approve", "enabled"}
@@ -119,7 +105,7 @@ def register(ctx, config_path=None, hermes_config=None):
         on = self_learning_on(hermes)
         if on:
             raise config.ConfigError(
-                "Hermes would write memory or skills without review; set to 0 or false: "
+                "Hermes would change skills without review; set to false: "
                 + ", ".join(on))
         off = write_approval_off(hermes)
         if hermes_config is None:

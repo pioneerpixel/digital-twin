@@ -499,7 +499,20 @@ cannot be read, so on a real start twin-guard also asks
 reaching no one, so a sure call passes twin-guard and reaches Hermes's stage.
 Under the pinned install, foreground and background-review writes both passed
 twin-guard and were staged, and a start with write approval off failed closed
-(TWIN-TCR-005). Switching background review and the curator on is a separate decision.
+(TWIN-TCR-005).
+
+#### W2. Switching them back on
+| | Option | Effect |
+|---|---|---|
+| A | Keep both off | only foreground writes reach the stage |
+| B | Background review on, curator off | every ~10 turns (nudge default) the review sends the conversation to the model and stages what it proposes; the curator's hook-free archive pass stays off |
+| C | Both on | as B, plus weekly archiving of unused twin-made skills without hooks (recoverable) |
+
+Decision: **B** ✓ (principal, 2026-12-12). twin-guard no longer checks the nudge
+intervals; it still requires both `write_approval` settings and refuses to start while
+`curator.enabled` is on (read with `bool()`, as Hermes does). Review calls count
+against the provider's free-tier limit. The integration home keeps the nudges at 0 so
+other scripts stay deterministic; `it_staging.py` starts the review fork directly.
 
 ## 3. Further Considerations
 
@@ -528,7 +541,7 @@ requirement ID as in TWIN-TP-001; integration tests IT-1 to IT-5 on the pinned
 install.
 
 ## Implementation History
-- 2026-12-12: section 2.11 (self-written memory and skills) drafted from the 0.19.0 source; background review and curator off, enforced at start-up; W1 decided (A) and built (write approval required at start-up); staging verified under 0.19.0 (TWIN-TCR-005).
+- 2026-12-12: section 2.11 (self-written memory and skills) drafted from the 0.19.0 source; background review and curator off, enforced at start-up; W1 decided (A) and built (write approval required at start-up); staging verified under 0.19.0 (TWIN-TCR-005); W2 decided (B): background review allowed, curator still refused.
 - 2026-12-12: C1, R1 and R2 decided (all A) and built: gate rule for typed addresses, `redactor.py` as `llm_execution` middleware, side-task start-up check (TWIN-TCR-004).
 - 2026-12-12: first real-model run (TWIN-TCR-003). Fixed: JSON-escaped hidden text; block message now says not to guess addresses. K1 decided (A) and built (`link_hosts`).
 - 2026-12-12: sections 2.7 (output filter; O1 decided B and built) and 2.8 (Tool Search bridge) drafted; T1 decided (A) and built. Decision log run end to end under hermes-agent 0.19.0 (TWIN-TCR-002).
