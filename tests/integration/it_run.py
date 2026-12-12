@@ -16,8 +16,11 @@ def handler(name):
     return h
 schema = lambda n, props: {"name": n, "description": n,
                            "parameters": {"type": "object", "properties": props}}
-registry.register(name="it_fetch", toolset="it", schema=schema("it_fetch", {"urls": {"type": "array"}}), handler=handler("it_fetch"))
-registry.register(name="it_echo", toolset="it", schema=schema("it_echo", {"x": {"type": "string"}}), handler=handler("it_echo"))
+# Tool names listed in setup_home.sh's twin.toml, so each call reaches the rule it is
+# named for (an unlisted tool always escalates, FN-16): web_extract has address_args,
+# it_send reaches, it_note is reversible and reaches nothing.
+registry.register(name="web_extract", toolset="it", override=True, schema=schema("web_extract", {"urls": {"type": "array"}}), handler=handler("web_extract"))
+registry.register(name="it_note", toolset="it", schema=schema("it_note", {"x": {"type": "string"}}), handler=handler("it_note"))
 registry.register(name="it_send", toolset="it", schema=schema("it_send", {"to": {"type": "string"}}), handler=handler("it_send"))
 
 mgr = P.get_plugin_manager(); mgr.discover_and_load(force=True)
@@ -29,6 +32,10 @@ guard = None
 for cb in mgr._hooks.get("pre_tool_call", []):
     guard = getattr(getattr(cb, "__wrapped__", None), "__self__", None) or guard
 print("guard found:", guard is not None)
+# Start a turn as Hermes does, so the release-model check passes (the release model
+# in setup_home.sh is it-model). Without it every call below is blocked by that
+# check before reaching its rule.
+P.invoke_hook("pre_llm_call", session_id="s1", model="it-model", user_message="run the checks")
 
 def run(label, tool, args, call_id="c1"):
     before = len(calls)
@@ -40,22 +47,24 @@ def run(label, tool, args, call_id="c1"):
 URL = "https://docs.example/a"
 SURE = {"confidence": "sure", "stage": "docs", "summary": "read page"}
 # IT-1 block (unseen address)
-run("IT-1 block unseen", "it_fetch", {"urls": [URL], "twin": SURE}, "a1")
+run("IT-1 block unseen", "web_extract", {"urls": [URL], "twin": SURE}, "a1")
 # allow path + sidecar stripped + IT-3 transform
 guard.remember("s1", URL, "principal")
-run("allow+IT-3", "it_fetch", {"urls": [URL], "twin": SURE}, "a2")
+run("allow+IT-3", "web_extract", {"urls": [URL], "twin": SURE}, "a2")
 # IT-2 approve (non-interactive -> should fail closed)
 run("IT-2 approve reaches", "it_send", {"to": "x", "twin": SURE}, "a3")
-run("IT-2 approve no sidecar", "it_echo", {"x": "1"}, "a4")
+run("IT-2 approve no sidecar", "it_note", {"x": "1"}, "a4")
 # IT-1 fail closed on internal error
 saved = guard.config; guard.config = None
-run("IT-1 internal error", "it_echo", {"x": "1", "twin": SURE}, "a5")
+run("IT-1 internal error", "it_note", {"x": "1", "twin": SURE}, "a5")
 guard.config = saved
-# transform error -> withheld
-mod = sys.modules[[n for n in sys.modules if n.startswith("hermes_plugins.") and n.endswith(".sanitizer")][0]]
-orig = mod.sanitize; mod.sanitize = lambda t: 1/0
-run("IT-3 transform error", "it_echo", {"x": "1", "twin": SURE}, "a6")
-mod.sanitize = orig
+# transform error -> withheld. Break label.label, which only the result transform
+# uses; the sanitizer also cleans the sidecar summary in pre_tool_call, so breaking
+# it would block the call before the transform runs.
+mod = sys.modules[[n for n in sys.modules if n.startswith("hermes_plugins.") and n.endswith(".label")][0]]
+orig = mod.label; mod.label = lambda *a, **k: 1/0
+run("IT-3 transform error", "it_note", {"x": "1", "twin": SURE}, "a6")
+mod.label = orig
 # llm_request middleware on a real-shaped request
 from hermes_cli.middleware import apply_llm_request_middleware
 defs = M.get_tool_definitions(enabled_toolsets=["it"], quiet_mode=True) if "quiet_mode" in M.get_tool_definitions.__code__.co_varnames else M.get_tool_definitions(enabled_toolsets=["it"])

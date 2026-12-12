@@ -3,8 +3,10 @@ sanitizer and label as Hermes 0.19.0 calls them, and the fail-closed guard.
 Requirements: FN-15, FN-16, FN-17, IF-05, SEC-01, SEC-02, SEC-05, SEC-10."""
 
 import json
+import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from tests._load import load
@@ -127,8 +129,11 @@ class TestUS01ShownInFull(unittest.TestCase):
             "SELECT twin_decision_choice FROM decisions").fetchone()[0], "block")
 
     def test_US_01_no_redaction_check_available_means_not_asked(self):
+        # None looks up Hermes's agent.redact; hide it so the result does not depend
+        # on whether Hermes is importable here (TWIN-TCR-006 section 8).
+        no_hermes = {"agent": None, "agent.redact": None}
         for redact in (None, lambda text: 1 / 0):
-            with self.subTest(redact=redact):
+            with self.subTest(redact=redact), mock.patch.dict(sys.modules, no_hermes):
                 ctx, guard = wired()
                 guard.redact = redact
                 self.assertEqual(call(ctx, "send_message", {"to": "x"})["action"], "block")

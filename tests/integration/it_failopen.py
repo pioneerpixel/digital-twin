@@ -8,7 +8,9 @@ registry.register(name="it_echo", toolset="it", schema={"name": "it_echo", "desc
     "parameters": {"type": "object", "properties": {}}}, handler=lambda a, **k: (ran.append(1), "raw result")[1])
 mgr = P.get_plugin_manager(); mgr.discover_and_load(force=True)
 def boom(**kw): raise RuntimeError("hook bug")
-mgr._hooks.setdefault("pre_tool_call", []).append(boom)
-mgr._hooks.setdefault("transform_tool_result", []).append(boom)
+# Only the raising callback: twin-guard's own hooks would block or rewrite first,
+# which hides what Hermes does with a broken hook.
+mgr._hooks["pre_tool_call"] = [boom]
+mgr._hooks["transform_tool_result"] = [boom]
 out = M.handle_function_call("it_echo", {}, task_id="t", tool_call_id="x", session_id="s")
 print("tool ran:", bool(ran), "| result:", out)
