@@ -18,9 +18,9 @@ TOML = ('agent_id = "t"\ndb_path = "t.db"\n[release]\nversion = "1"\n'
         'semconv_commit = "c"\nmodel = "m"\npolicy = "p"\n')
 
 
-def cfg(memory=0, skills=0, curator=False):
-    return {"memory": {"nudge_interval": memory},
-            "skills": {"creation_nudge_interval": skills},
+def cfg(memory=0, skills=0, curator=False, approve=True):
+    return {"memory": {"nudge_interval": memory, "write_approval": approve},
+            "skills": {"creation_nudge_interval": skills, "write_approval": approve},
             "curator": {"enabled": curator}}
 
 
@@ -55,9 +55,11 @@ class TestSelfLearningOn(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = pathlib.Path(d, "twin.toml")
             path.write_text(TOML)
-            for key, section in (("memory", {"nudge_interval": 10}),
-                                 ("skills", {"creation_nudge_interval": 10}),
-                                 ("curator", {"enabled": True})):
+            for key, section in (("memory", {"nudge_interval": 10, "write_approval": True}),
+                                 ("skills", {"creation_nudge_interval": 10, "write_approval": True}),
+                                 ("curator", {"enabled": True}),
+                                 ("memory", {"nudge_interval": 0, "write_approval": "false"}),
+                                 ("skills", {"creation_nudge_interval": 0})):
                 with self.subTest(key=key):
                     ctx = FakeCtx()
                     tg.register(ctx, config_path=path, hermes_config=dict(OFF, **{key: section}))
@@ -68,6 +70,30 @@ class TestSelfLearningOn(unittest.TestCase):
             ok = FakeCtx()
             tg.register(ok, config_path=path, hermes_config=OFF)
             self.assertIn("llm_request", ok.middleware)
+
+
+class TestWriteApproval(unittest.TestCase):
+    def test_DC_04_missing_counts_as_off(self):
+        both = ["memory.write_approval", "skills.write_approval"]
+        self.assertEqual(tg.write_approval_off({}), both)
+        self.assertEqual(tg.write_approval_off(None), both)
+
+    def test_DC_04_values_follow_hermes_normalize(self):
+        # tools/write_approval.py: a real bool, or on/true/yes/1/approve/enabled.
+        for value in (True, "on", " TRUE ", "yes", "1", "approve", "enabled"):
+            with self.subTest(value=value):
+                self.assertEqual(tg.write_approval_off(cfg(approve=value)), [])
+        for value in (False, "false", "off", 1, None, "", ["on"]):
+            with self.subTest(value=value):
+                self.assertEqual(len(tg.write_approval_off(cfg(approve=value))), 2)
+
+    def test_DC_04_example_lists_memory_and_skill_tools_as_low_risk(self):
+        import tomllib
+        path = pathlib.Path(tg.__file__).with_name("twin.example.toml")
+        tools = tomllib.loads(path.read_text())["tools"]
+        for name in ("memory", "skill_manage"):
+            with self.subTest(tool=name):
+                self.assertTrue(tg.gate.is_low_risk(tools[name]))
 
 
 if __name__ == "__main__":

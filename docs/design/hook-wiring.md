@@ -489,7 +489,16 @@ rather than committing it. TWIN-EVAL-001 already named these settings for DC-04.
 | B | twin-guard's own path: `pre_tool_call` blocks `memory` and `skill_manage` and writes each proposed change as a note under the knowledge repo's `notes/proposed/` | review in git next to the other notes; new code that writes outside the plugin; applying an approved change is a manual edit or a new script |
 | C | A plus a script that copies pending records into `notes/proposed/` for review in git | both views; two places to keep in step; approval still by id in Hermes |
 
-Decision: open.
+Decision: **A** ✓ (principal, 2026-12-12). Built: `write_approval_off` copies how
+Hermes reads the setting (a real bool, or on/true/yes/1/approve/enabled; anything
+else, missing included, is off), and twin-guard refuses to start unless both are on.
+Hermes's own gate fails open if `tools.write_approval` cannot load or the config
+cannot be read, so on a real start twin-guard also asks
+`write_approval_enabled()` itself and refuses if that import fails.
+`twin.example.toml` lists `memory` and `skill_manage` as reversible, no cost,
+reaching no one, so a sure call passes twin-guard and reaches Hermes's stage.
+Background review and the curator stay off until a run under the pinned install shows
+their writes staged; switching them on is a separate decision.
 
 ## 3. Further Considerations
 
@@ -518,7 +527,7 @@ requirement ID as in TWIN-TP-001; integration tests IT-1 to IT-5 on the pinned
 install.
 
 ## Implementation History
-- 2026-12-12: section 2.11 (self-written memory and skills) drafted from the 0.19.0 source; background review and curator off, enforced at start-up; W1 open.
+- 2026-12-12: section 2.11 (self-written memory and skills) drafted from the 0.19.0 source; background review and curator off, enforced at start-up; W1 decided (A) and built (write approval required at start-up).
 - 2026-12-12: C1, R1 and R2 decided (all A) and built: gate rule for typed addresses, `redactor.py` as `llm_execution` middleware, side-task start-up check (TWIN-TCR-004).
 - 2026-12-12: first real-model run (TWIN-TCR-003). Fixed: JSON-escaped hidden text; block message now says not to guess addresses. K1 decided (A) and built (`link_hosts`).
 - 2026-12-12: sections 2.7 (output filter; O1 decided B and built) and 2.8 (Tool Search bridge) drafted; T1 decided (A) and built. Decision log run end to end under hermes-agent 0.19.0 (TWIN-TCR-002).

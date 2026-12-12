@@ -40,7 +40,8 @@ reaches = true
 """)
 URL = "https://docs.example/article"
 OFF = {"compression": {"enabled": False}, "auxiliary": {"title_generation": {"enabled": False}},
-       "memory": {"nudge_interval": 0}, "skills": {"creation_nudge_interval": 0},
+       "memory": {"nudge_interval": 0, "write_approval": True},
+       "skills": {"creation_nudge_interval": 0, "write_approval": True},
        "curator": {"enabled": False}}
 SURE = {"confidence": "sure", "stage": "docs", "summary": "read the article"}
 

@@ -14,7 +14,8 @@ from . import (addresses, config, decision_log, gate, hooks, label,  # noqa: F40
 
 __all__ = ["addresses", "config", "decision_log", "gate", "hooks", "label", "output_filter",
            "redactor", "sanitizer",
-           "sidecar", "register", "CONFIG_PATH", "side_tasks_on", "self_learning_on"]
+           "sidecar", "register", "CONFIG_PATH", "side_tasks_on", "self_learning_on",
+           "write_approval_off"]
 
 CONFIG_PATH = pathlib.Path(__file__).resolve().parent / "twin.toml"
 log = logging.getLogger("twin_guard")
@@ -71,6 +72,35 @@ def self_learning_on(hermes_config):
     return on
 
 
+_APPROVAL_ON = {"on", "true", "yes", "1", "approve", "enabled"}
+
+
+def write_approval_off(hermes_config):
+    """Hermes write approval settings that are off (TWIN-TDD-001 2.11, W1 A).
+    Mirrors tools/write_approval.py _normalize_enabled in Hermes 0.19.0: a real
+    bool, or one of a few strings; anything else (missing included) is off."""
+    cfg = hermes_config if isinstance(hermes_config, dict) else {}
+    off = []
+    for name in ("memory", "skills"):
+        value = _section(cfg, name).get("write_approval", False)
+        on = value if isinstance(value, bool) else (
+            isinstance(value, str) and value.strip().lower() in _APPROVAL_ON)
+        if not on:
+            off.append(name + ".write_approval")
+    return off
+
+
+def _hermes_write_approval_off():
+    """Ask Hermes itself, since its gate fails open if it cannot load or read
+    the config (tools/memory_tool.py, tools/skill_manager_tool.py)."""
+    try:
+        from tools import write_approval as wa       # Hermes 0.19.0
+    except Exception:  # noqa: BLE001
+        return ["memory.write_approval", "skills.write_approval"]
+    return [s + ".write_approval" for s in ("memory", "skills")
+            if not wa.write_approval_enabled(s)]
+
+
 def _hermes_config():
     from hermes_cli.config import load_config_readonly   # Hermes 0.19.0
     return load_config_readonly()
@@ -91,6 +121,13 @@ def register(ctx, config_path=None, hermes_config=None):
             raise config.ConfigError(
                 "Hermes would write memory or skills without review; set to 0 or false: "
                 + ", ".join(on))
+        off = write_approval_off(hermes)
+        if hermes_config is None:
+            off = sorted(set(off) | set(_hermes_write_approval_off()))
+        if off:
+            raise config.ConfigError(
+                "Hermes would save memory or skill writes without staging; set to true: "
+                + ", ".join(off))
         cfg = config.load(path)
         db = pathlib.Path(cfg["db_path"])
         conn = decision_log.open_db(db if db.is_absolute() else path.parent / db)
