@@ -1,6 +1,6 @@
 # Technical Design Document: twin-guard hook wiring
 
-Document ID: TWIN-TDD-001 · Version: 0.3 · Date: 2026-12-11 · Status: draft
+Document ID: TWIN-TDD-001 · Version: 0.4 · Date: 2026-12-12 · Status: draft
 Author: {principal.name} · Reviewers: {principal.name}
 Template: templates/design-proposal.md (house template; KEP crosswalk)
 
@@ -267,6 +267,75 @@ same function but is registered only when `twin.toml` sets `verdict_command = tr
 (default false). Verdict values are `right` and `wrong` (a CHECK constraint in the
 schema), the author's default, open to change before release ?.
 
+### 2.7 Output filter (added 2026-12-12, version 0.4)
+
+Requirement: TWIN-SR-SEC-03 (no remote images; links only to allowlisted domains,
+shown in full; non-ASCII domains in punycode; invisible characters removed). Test:
+TC-SEC-03, and IT-4 on the pinned install. The link allowlist is a configuration item
+(SRS 3.3): `output_hosts` in `twin.toml`, a list of host names, matched exactly (a
+subdomain must be listed on its own, since shared hosting puts strangers on subdomains).
+
+**Where it runs.** `transform_llm_output` (hermes-agent 0.19.0,
+`agent/turn_finalizer.py`): once per turn, on the final reply, with `response_text`,
+`session_id`, `model` and `platform`. The first non-empty string a plugin returns
+replaces the reply. An empty string leaves the reply unchanged, so the filter always
+returns non-empty text. A raising callback is logged and skipped (fails open), so the
+guard wrapper returns a fixed placeholder instead of the reply on any internal error.
+
+**What it does, in order.**
+1. Strip invisible characters and normalize (the existing sanitizer).
+2. Find every address: Markdown links and images, `<a href>`, `<img src>`, angle-bracket
+   autolinks and bare `http(s)://` text.
+3. Images, whatever their host: replaced by their alt text and the address made
+   unclickable (decision O1). A chat client that renders an image fetches it, which can
+   carry data out in the address.
+4. Links: the host goes through IDNA to punycode. If the host is in `output_hosts`, the
+   link stays, shown in full (`text (address)`). If not, it is made unclickable (O1).
+5. Anything else that is not plain text (HTML tags) is removed.
+
+**Streaming.** The filter sees only the final reply. With streaming on, Hermes sends the
+unfiltered text as it is written and only edits the message afterwards (gateway
+`run.py`, ACP `server.py`), so the raw text and any image in it have already reached
+the screen. Streaming is off by default in 0.19.0 (`display.streaming`,
+`streaming.enabled`). The twin's Hermes configuration must keep it off; IT-4 runs with it
+off, and the install notes say so.
+
+#### O1. What happens to a link to a host not on the list
+
+| | Option | Effect |
+|---|---|---|
+| A | Removed: `[link removed]` | nothing to click and nothing to read; the principal can't see where the model pointed |
+| B | Defanged: `hxxps://evil[.]example/path` as plain text | the full address stays readable, but it is no longer a link, so it can't be clicked by accident and chat apps don't fetch a preview |
+
+Recommendation: **B** ?. TC-SEC-03 allows either. B keeps the "shown in full" rule and
+still stops the two ways a link carries data out: a click, or a preview fetch.
+
+### 2.8 Calls through the Tool Search bridge (added 2026-12-12, version 0.4)
+
+From the hermes-agent 0.19.0 source (`tools/tool_search.py`,
+`agent/tool_executor.py`): when deferrable tools (MCP and non-core plugin tools) would
+take more than `threshold_pct` (default 10%) of the context window, Hermes replaces them
+in the model's tool list with `tool_search`, `tool_describe` and `tool_call`. A
+`tool_call(name, arguments)` is unwrapped to the underlying tool before middleware and
+hooks run, keeping only `arguments`. So:
+- a sidecar the model puts beside `name` and `arguments` is dropped, and the call
+  escalates as "not sure";
+- `tool_search` and `tool_describe` reach `pre_tool_call` as tools twin-guard doesn't
+  know, so each one escalates.
+
+#### T1. How to handle the bridge
+
+| | Option | Effect |
+|---|---|---|
+| A | Both: Hermes config turns tool search off, and twin-guard handles it if it is on | the path is gone; if someone turns it back on, sure calls still pass quietly |
+| B | Turn it off only | one config line; if turned back on, every bridged call asks |
+| C | Plugin fix only | the bridge stays available and quiet |
+
+Decision: **A** ✓ (principal, 2026-12-12). The plugin part: `llm_request` offers the
+sidecar inside `tool_call`'s `arguments` schema instead of beside it, and
+`twin.example.toml` lists `tool_search` and `tool_describe` as reversible, free and
+reaching no one. Checked under Hermes in TWIN-TCR-002.
+
 ## 3. Further Considerations
 
 ### 3.1 Alternatives considered
@@ -294,6 +363,7 @@ requirement ID as in TWIN-TP-001; integration tests IT-1 to IT-5 on the pinned
 install.
 
 ## Implementation History
+- 2026-12-12: sections 2.7 (output filter, O1 open, built with B) and 2.8 (Tool Search bridge) drafted; T1 decided (A) and built. Decision log run end to end under hermes-agent 0.19.0 (TWIN-TCR-002).
 - 2026-12-11: L2 decided (both, CLI default); decision log writer implemented (`decision_log.py`, migration 0001, `scripts/verdict.py`); 103 unit tests on Python 3.11 to 3.13; not yet run under Hermes.
 - 2026-12-11: section 2.6 (decision log writer) drafted; L1 and L2 open. L1 decided (A).
 - 2026-12-11: drafted. D1 decided: sidecar argument (A). D2 decided: TOML (A).

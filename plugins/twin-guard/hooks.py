@@ -11,12 +11,13 @@ import json
 import logging
 import threading
 
-from . import addresses, decision_log, gate, label, sanitizer, sidecar
+from . import addresses, decision_log, gate, label, output_filter, sanitizer, sidecar
 
 log = logging.getLogger("twin_guard")
 
 ERROR_MARKER = "__twin_guard_error__"
 WITHHELD = "[twin-guard: result withheld after an internal error]"
+REPLY_WITHHELD = "[twin-guard: reply withheld after an output filter error; see the log]"
 SUMMARY_MAX = 300
 
 
@@ -226,6 +227,11 @@ class Guard:
                     self.remember(session_id, link, "link")
         return None
 
+    # transform_llm_output: the final reply, through the output filter (SEC-03)
+    def transform_llm_output(self, response_text="", **_):
+        out = output_filter.filter_output(response_text, self.config["output_hosts"])
+        return out or REPLY_WITHHELD    # Hermes keeps the raw reply on an empty string
+
     def transform_tool_result(self, tool_name="", result=None, **_):
         if not isinstance(result, str):
             result = "" if result is None else str(result)
@@ -254,6 +260,13 @@ def config_error_block(message):
     return pre_tool_call
 
 
+def config_error_reply(message):
+    """transform_llm_output used when configuration failed: no unfiltered reply."""
+    def transform_llm_output(**_):
+        return f"[twin-guard: reply withheld, configuration error: {message}]"
+    return transform_llm_output
+
+
 def wire(ctx, guard):
     """Register the guarded callbacks on a Hermes plugin context."""
     ctx.register_middleware("llm_request", guarded(lambda e: None)(guard.llm_request))
@@ -268,3 +281,6 @@ def wire(ctx, guard):
     ctx.register_hook(
         "transform_tool_result",
         guarded(lambda e: WITHHELD)(guard.transform_tool_result))
+    ctx.register_hook(
+        "transform_llm_output",
+        guarded(lambda e: REPLY_WITHHELD)(guard.transform_llm_output))

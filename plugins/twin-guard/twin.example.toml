@@ -6,6 +6,7 @@ budget = 0                      # spend budget; any cost above it needs approval
 agent_id = "twin"               # gen_ai_agent_id in the decision log
 db_path = "twin.db"             # decision log; relative paths are next to this file
 verdict_command = false         # true adds /verdict in Hermes; verdict.py always works
+output_hosts = []               # hosts the reply may link to; others are defanged (SEC-03)
 
 [release]                       # recorded in twin_versions; bump on any change
 version = "0.1.0"
@@ -25,3 +26,15 @@ reversible = true
 cost = 0
 reaches = true                  # decision S2: every search waits for approval
 seeds = "search"                # result addresses join the seen set
+
+# Hermes Tool Search bridge (TWIN-TDD-001 2.8, decision T1). The twin's Hermes config
+# turns it off (tools.tool_search.enabled: off); these keep it quiet if it is ever on.
+[tools.tool_search]
+reversible = true               # reads Hermes's tool catalog only
+cost = 0
+reaches = false
+
+[tools.tool_describe]
+reversible = true
+cost = 0
+reaches = false

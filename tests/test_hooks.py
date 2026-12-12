@@ -334,6 +334,9 @@ class TestRegister(unittest.TestCase):
         res = ctx.hooks["pre_tool_call"][0](tool_name="web_extract", args={})
         self.assertEqual(res["action"], "block")
         self.assertIn("configuration error", res["message"])
+        reply = ctx.hooks["transform_llm_output"][0](response_text="see ![x](https://e.example/i)")
+        self.assertIn("reply withheld", reply)
+        self.assertNotIn("e.example", reply)
 
     def test_register_with_valid_config_wires_all_four(self):
         ctx = FakeCtx()
@@ -344,7 +347,8 @@ class TestRegister(unittest.TestCase):
             self.assertTrue((Path(d) / "twin.db").is_file())
         self.assertFalse(hasattr(ctx, "commands"))
         self.assertEqual(sorted(ctx.hooks), ["post_tool_call", "pre_llm_call",
-                                             "pre_tool_call", "transform_tool_result"])
+                                             "pre_tool_call", "transform_llm_output",
+                                             "transform_tool_result"])
         self.assertEqual(sorted(ctx.middleware), ["llm_request", "tool_request"])
 
 
