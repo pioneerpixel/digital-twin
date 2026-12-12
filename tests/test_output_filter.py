@@ -91,10 +91,16 @@ class TestSEC03Config(unittest.TestCase):
         self.assertEqual(config.parse(self.BASE % "")["output_hosts"], frozenset())
 
     def test_SEC_03_bad_output_hosts_rejected(self):
-        for value in ('"docs.example"', '[""]', '["https://docs.example"]', '["a:80"]', "[1]"):
-            with self.subTest(value=value):
-                with self.assertRaises(config.ConfigError):
-                    config.parse(self.BASE % f"output_hosts = {value}")
+        for key in ("output_hosts", "link_hosts"):
+            for value in ('"docs.example"', '[""]', '["https://docs.example"]', '["a:80"]', "[1]"):
+                with self.subTest(key=key, value=value):
+                    with self.assertRaises(config.ConfigError):
+                        config.parse(self.BASE % f"{key} = {value}")
+
+    def test_K1_link_hosts_parsed_to_punycode(self):
+        cfg = config.parse(self.BASE % 'link_hosts = ["Docs.Example.", "bücher.example"]')
+        self.assertEqual(cfg["link_hosts"], frozenset(HOSTS))
+        self.assertEqual(config.parse(self.BASE % "")["link_hosts"], frozenset())
 
 
 class TestSEC03Wired(unittest.TestCase):

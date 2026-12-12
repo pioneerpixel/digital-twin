@@ -38,7 +38,7 @@ import tomllib
 from types import MappingProxyType
 
 TOP_KEYS = {"budget", "tools", "agent_id", "db_path", "verdict_command", "release",
-            "output_hosts"}
+            "output_hosts", "link_hosts"}
 RELEASE_KEYS = {"version", "semconv_commit", "model", "policy"}
 TOOL_KEYS = {"reversible", "cost", "reaches", "address_args", "seeds"}
 SEEDS = ("search", "links")
@@ -71,15 +71,8 @@ def parse(text):
     if not isinstance(release, dict) or set(release) != RELEASE_KEYS or not all(
             isinstance(v, str) and v for v in release.values()):
         raise ConfigError(f"[release] must set exactly {sorted(RELEASE_KEYS)} as strings")
-    hosts = data.get("output_hosts", [])
-    if not (isinstance(hosts, list) and all(isinstance(h, str) and h for h in hosts)):
-        raise ConfigError("output_hosts must be a list of host names")
-    try:
-        hosts = frozenset(h.rstrip(".").encode("idna").decode("ascii").lower() for h in hosts)
-    except UnicodeError:
-        raise ConfigError("output_hosts: a host name is not valid") from None
-    if any(not h or "/" in h or ":" in h or "@" in h for h in hosts):
-        raise ConfigError("output_hosts: give bare host names, like docs.example")
+    hosts = _host_list(data, "output_hosts")
+    link_hosts = _host_list(data, "link_hosts")
     tools = data.get("tools", {})
     if not isinstance(tools, dict):
         raise ConfigError("tools must be a table")
@@ -101,8 +94,22 @@ def parse(text):
         "budget": budget, "tools": MappingProxyType(checked),
         "agent_id": data["agent_id"], "db_path": data["db_path"],
         "verdict_command": verdict_command, "release": MappingProxyType(dict(release)),
-        "output_hosts": hosts,
+        "output_hosts": hosts, "link_hosts": link_hosts,
     })
+
+
+def _host_list(data, key):
+    """A list of bare host names, IDNA-encoded and lowercased, as a frozenset."""
+    hosts = data.get(key, [])
+    if not (isinstance(hosts, list) and all(isinstance(h, str) and h for h in hosts)):
+        raise ConfigError(f"{key} must be a list of host names")
+    try:
+        hosts = frozenset(h.rstrip(".").encode("idna").decode("ascii").lower() for h in hosts)
+    except UnicodeError:
+        raise ConfigError(f"{key}: a host name is not valid") from None
+    if any(not h or "/" in h or ":" in h or "@" in h for h in hosts):
+        raise ConfigError(f"{key}: give bare host names, like docs.example")
+    return hosts
 
 
 def load(path):
