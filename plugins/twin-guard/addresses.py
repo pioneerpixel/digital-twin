@@ -68,8 +68,8 @@ def add(seen, url, origin):
     if origin not in ORIGINS:
         raise ValueError(f"unknown origin: {origin!r}")
     key = canonical(url)
-    if key is None or key in seen:
-        return seen
+    if key is None or seen.get(key) in (origin, "principal"):
+        return seen                   # the person's own word is never downgraded
     new = dict(seen)
     new[key] = origin
     return MappingProxyType(new)
@@ -80,6 +80,18 @@ def resolve_link(base_url, href):
     if canonical(base_url) is None or not isinstance(href, str):
         return None
     return canonical(urljoin(base_url, href.strip()))
+
+
+def origin_of(seen, url):
+    """Where a seen address came from ("principal", "search", "link"), or None."""
+    key = canonical(url)
+    return seen.get(key) if key is not None else None
+
+
+def host_of(url):
+    """The host of a canonical address (no port), or None."""
+    key = canonical(url)
+    return urlsplit(key).hostname if key is not None else None
 
 
 def is_allowed(seen, url):

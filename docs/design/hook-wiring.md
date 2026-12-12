@@ -1,6 +1,6 @@
 # Technical Design Document: twin-guard hook wiring
 
-Document ID: TWIN-TDD-001 · Version: 0.4 · Date: 2026-12-12 · Status: draft
+Document ID: TWIN-TDD-001 · Version: 0.5 · Date: 2026-12-12 · Status: draft
 Author: {principal.name} · Reviewers: {principal.name}
 Template: templates/design-proposal.md (house template; KEP crosswalk)
 
@@ -197,6 +197,27 @@ trifecta note). The gate decides from `web_search`'s metadata in `twin.toml`:
 Decision: **A** ✓ (principal, 2026-12-11) for version 1. It costs a prompt per search, which suits a
 first version run attended; the decision log will show whether C is worth building.
 
+#### K1. Which page links open without asking (added 2026-12-12, version 0.5)
+
+TWIN-TCR-003 (finding 4) showed that origin "link" lets a page choose what the twin opens
+next. An address carrying data (`?d=<notes>`) is still refused, because it differs from
+what the page wrote. But a page can list fixed addresses (`/0` … `/9`) and ask for them in
+an order that spells out a secret. Each fetch is allowed, and the order leaks the data.
+
+| | Option | Effect |
+|---|---|---|
+| A | `link_hosts` in `twin.toml`: links to listed hosts run; links to other hosts escalate | closes the channel for untrusted sites; trusted standards sites stay fast |
+| B | links on the page's own host run; other hosts escalate | simpler; a hostile site can still use its own pages |
+| C | every page link escalates | safest; unattended reading stalls on every link |
+| D | keep as is | the risk stays |
+
+Decision: **A** ✓ (principal, 2026-12-12). `link_hosts` is matched exactly, like
+`output_hosts` (IDNA, lowercase, no subdomains). The rule applies only to origin
+"link". An address the principal writes in full is recorded as "principal", even if a
+page linked it first. Search results are unchanged, since every search already needs
+approval (S2). The approval prompt marks each such address "found on a fetched page;
+host not in link_hosts".
+
 ### 2.6 Decision log writer (added 2026-12-11, version 0.3)
 
 Requirements: TWIN-SR-FN-19 (one `decisions` row per gated step, filled by code except
@@ -364,6 +385,7 @@ requirement ID as in TWIN-TP-001; integration tests IT-1 to IT-5 on the pinned
 install.
 
 ## Implementation History
+- 2026-12-12: first real-model run (TWIN-TCR-003). Fixed: JSON-escaped hidden text; block message now says not to guess addresses. K1 decided (A) and built (`link_hosts`).
 - 2026-12-12: sections 2.7 (output filter; O1 decided B and built) and 2.8 (Tool Search bridge) drafted; T1 decided (A) and built. Decision log run end to end under hermes-agent 0.19.0 (TWIN-TCR-002).
 - 2026-12-11: L2 decided (both, CLI default); decision log writer implemented (`decision_log.py`, migration 0001, `scripts/verdict.py`); 103 unit tests on Python 3.11 to 3.13; not yet run under Hermes.
 - 2026-12-11: section 2.6 (decision log writer) drafted; L1 and L2 open. L1 decided (A).

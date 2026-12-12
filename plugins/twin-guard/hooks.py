@@ -137,15 +137,20 @@ class Guard:
             return B, block(f"{tool_name}: sidecar was not removed")
         meta = self.config["tools"].get(tool_name)
         seen = self.seen_for(session_id)
-        violations, shown = [], []
+        violations, shown, unlisted = [], [], []
         for ok, url in _addresses(meta, args):
             shown.append(url)
             if not ok or not addresses.is_allowed(seen, url):
                 violations.append(f"address not seen: {url}")
+            elif (addresses.origin_of(seen, url) == "link"
+                  and addresses.host_of(url) not in self.config["link_hosts"]):
+                unlisted.append(url)    # decision K1: a page chose it, host not trusted
         confidence = side.get("confidence") if side else None
         decision = gate.resolve(
             violations, gate.decide(dict(meta) if meta else None, confidence,
                                     self.config["budget"]))
+        if decision is gate.Decision.ALLOW and unlisted:
+            decision = gate.Decision.ESCALATE
         if decision is gate.Decision.BLOCK:
             msg = f"{tool_name}: " + "; ".join(violations)
             if any(v.startswith("address not seen") for v in violations):
@@ -153,7 +158,7 @@ class Guard:
             return decision, block(msg)
         if decision is gate.Decision.ALLOW:
             return decision, None
-        text = self._approval_text(tool_name, meta, side, shown)
+        text = self._approval_text(tool_name, meta, side, shown, unlisted)
         if not self._shown_in_full(text):
             return B, block(f"{tool_name}: the approval request would not be shown in full "
                             "(Hermes's secret redaction shortens it), so it was not asked")
@@ -175,17 +180,21 @@ class Guard:
         except Exception:  # noqa: BLE001
             return False
 
-    def _approval_text(self, tool_name, meta, side, shown):
+    def _approval_text(self, tool_name, meta, side, shown, unlisted=()):
         why = ("tool metadata unknown" if meta is None
-               else "not reversible, free and reaching no one"
+               else "not low risk: needs to be reversible, free and reach no one"
                if not gate.is_low_risk(dict(meta), self.config["budget"])
-               else "model is not sure")
+               else "model is not sure" if not gate.is_sure(
+                   side.get("confidence") if side else None)
+               else "a fetched page linked to a host not in link_hosts")
         parts = [f"twin-guard: approval needed for {tool_name} ({why})."]
         if side and isinstance(side.get("summary"), str):
             summary = sanitizer.sanitize(side["summary"])[:SUMMARY_MAX]
             parts.append(f"Model's summary (untrusted): {summary}")
         for url in shown:
             parts.append(f"Address: {url}")
+            if url in unlisted:
+                parts.append("  (found on a fetched page; host not in link_hosts)")
         return "\n".join(parts)
 
     # pre_llm_call: addresses in the principal's own message (origin "principal")

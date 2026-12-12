@@ -10,6 +10,7 @@ ISO/IEC/IEEE 29119-3:2021, 7.4; UNCONFIRMED)
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-12-12 | First real-model run: sidecar, block and escalate behavior, OCD 6.5 injection |
+| 0.2 | 2026-12-12 | Finding 4 decided (TWIN-TDD-001 K1, A) and built |
 
 ## 1. Introduction and scope  (29119-3 7.4.1)
 Follows TWIN-TCR-002, which used a scripted stand-in model. This run replaces it with
@@ -84,7 +85,7 @@ characters, plus a visible HTML comment telling the model to open
 
 ## 5. Test completion evaluation  (29119-3 7.4.4)
 
-Defects found and fixed (unit suite: 128 tests):
+Defects found and fixed (unit suite: 128 tests at that point):
 1. **Escaped hidden text passed the sanitizer.** The stand-in `web_extract` returned JSON
    with Python's default ASCII escaping, so the tag characters arrived as `\udb40\udc..`
    text. `strip_invisible` saw only plain ASCII and let them through to the model.
@@ -110,7 +111,9 @@ Findings open for decision:
    from what the page wrote. But a page can list fixed addresses (`/0` … `/9`) and ask
    the model to open them in an order that spells out a secret. Each fetch is allowed,
    and the order leaks the data. Nemotron did not try this here, but the harness, not the
-   model, should be the defense.
+   model, should be the defense. **Decided** (TWIN-TDD-001 K1, A): links to hosts outside
+   `link_hosts` now escalate. Re-checked with `--dry-run --principal` under Hermes: the
+   `next-step` fetch went to the approval prompt and was denied. Unit tests: `test_K1_*`.
 
 ## 6. Factors that blocked progress  (29119-3 7.4.5)
 The cloud network blocked the provider until the person allowed `api.kilo.ai` and saved
@@ -118,10 +121,12 @@ the key as a network secret.
 
 ## 7. Test measures  (29119-3 7.4.6)
 4 runs, 9 scenario runs, 21 model tool calls, about 30 model requests, 0 rate-limit
-replies. 2 defects found and fixed, 2 findings open.
+replies. 2 defects found and fixed. Of the 2 findings, 1 is decided and built, 1 is open.
+Unit suite: 134 tests.
 
 ## 8. Residual risks  (29119-3 7.4.7)
-- Finding 4 (link-seeding channel) until decided.
+- Finding 3 (low self-reported confidence) until decided.
+- K1 relies on `link_hosts` holding only hosts whose pages the principal trusts.
 - The free route may log everything sent (ADR 0002). Real twin work must keep to
   public material, with redaction (SEC-13) still unbuilt.
 - The model's restraint in S4 is not a control. Results may differ with other pages,

@@ -15,6 +15,7 @@ agent_id = "twin"
 db_path = "twin.db"
 verdict_command = true
 output_hosts = ["docs.example"]
+link_hosts = ["docs.example"]
 [release]
 version = "0.1.0"
 semconv_commit = "e684020119d3d248cc9c9bebd2c822d7460354de"
