@@ -14,7 +14,7 @@ from . import (addresses, config, decision_log, gate, hooks, label,  # noqa: F40
 
 __all__ = ["addresses", "config", "decision_log", "gate", "hooks", "label", "output_filter",
            "redactor", "sanitizer",
-           "sidecar", "register", "CONFIG_PATH", "side_tasks_on"]
+           "sidecar", "register", "CONFIG_PATH", "side_tasks_on", "self_learning_on"]
 
 CONFIG_PATH = pathlib.Path(__file__).resolve().parent / "twin.toml"
 log = logging.getLogger("twin_guard")
@@ -39,6 +39,38 @@ def side_tasks_on(hermes_config):
     return on
 
 
+def _section(cfg, name):
+    value = cfg.get(name) if isinstance(cfg, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def _nudge_on(section, key):
+    """Hermes 0.19.0 (agent/agent_init.py) runs ``int(value)`` with a default of 10
+    and keeps 10 if that fails; the review starts only when the result is above 0."""
+    try:
+        return int(section.get(key, 10)) > 0
+    except (TypeError, ValueError, OverflowError):
+        return True
+
+
+def self_learning_on(hermes_config):
+    """Hermes features that write memory or skills without the principal's review
+    and are on (TWIN-TDD-001 2.11). Each test mirrors how Hermes 0.19.0 reads
+    the setting, so a value Hermes treats as on is never taken for off."""
+    cfg = hermes_config if isinstance(hermes_config, dict) else {}
+    on = []
+    # Background review: agent/turn_finalizer.py starts it when a nudge interval is > 0.
+    if _nudge_on(_section(cfg, "memory"), "nudge_interval"):
+        on.append("memory.nudge_interval")
+    if _nudge_on(_section(cfg, "skills"), "creation_nudge_interval"):
+        on.append("skills.creation_nudge_interval")
+    # Curator: agent/curator.py is_enabled() is bool(enabled), default True, so
+    # only a false-like value (false, 0, null, empty) turns it off. "false" is on.
+    if bool(_section(cfg, "curator").get("enabled", True)):
+        on.append("curator.enabled")
+    return on
+
+
 def _hermes_config():
     from hermes_cli.config import load_config_readonly   # Hermes 0.19.0
     return load_config_readonly()
@@ -49,10 +81,16 @@ def register(ctx, config_path=None, hermes_config=None):
     nothing real to the model."""
     path = pathlib.Path(config_path or CONFIG_PATH)
     try:
-        on = side_tasks_on(hermes_config if hermes_config is not None else _hermes_config())
+        hermes = hermes_config if hermes_config is not None else _hermes_config()
+        on = side_tasks_on(hermes)
         if on:
             raise config.ConfigError(
                 "Hermes side tasks would send unredacted text; turn off: " + ", ".join(on))
+        on = self_learning_on(hermes)
+        if on:
+            raise config.ConfigError(
+                "Hermes would write memory or skills without review; set to 0 or false: "
+                + ", ".join(on))
         cfg = config.load(path)
         db = pathlib.Path(cfg["db_path"])
         conn = decision_log.open_db(db if db.is_absolute() else path.parent / db)

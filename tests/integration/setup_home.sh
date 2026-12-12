@@ -43,6 +43,8 @@ plugins:
 compression:
   enabled: false
 T
+# Self-learning writes stay off until they have a review path (TWIN-TDD-001 2.11).
+printf 'memory:\n  nudge_interval: 0\nskills:\n  creation_nudge_interval: 0\ncurator:\n  enabled: false\n' >> "$H/config.yaml"
 # Side tasks that skip middleware stay off (TWIN-TDD-001 R2); twin-guard checks.
 echo "auxiliary:" >> "$H/config.yaml"
 printf '  title_generation:\n    enabled: false\n' >> "$H/config.yaml"

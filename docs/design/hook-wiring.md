@@ -1,6 +1,6 @@
 # Technical Design Document: twin-guard hook wiring
 
-Document ID: TWIN-TDD-001 · Version: 0.6 · Date: 2026-12-12 · Status: draft
+Document ID: TWIN-TDD-001 · Version: 0.7 · Date: 2026-12-12 · Status: draft
 Author: {principal.name} · Reviewers: {principal.name}
 Template: templates/design-proposal.md (house template; KEP crosswalk)
 
@@ -436,6 +436,61 @@ system note first. It says what they are and asks the model to use them as writt
 Without it, Nemotron took `[[NAME_1]]` for unfilled template text and refused to act
 (TWIN-TCR-004).
 
+### 2.11 Self-written memory and skills (added 2026-12-12, version 0.7)
+
+TWIN-SR-DC-04 says self-written memory and skills go through the principal's review
+before the twin can read them back. Hermes reads both back into every later session
+(memory into the system prompt, skills on demand), so an injected page that gets one
+write through plants instructions that outlive the session.
+
+**What writes them, read from the 0.19.0 source.**
+- *Foreground turns.* The model can call the `memory` and `skill_manage` tools itself.
+- *Background review* (`agent/background_review.py`). After a turn,
+  `agent/turn_finalizer.py` starts a second `AIAgent` in a thread when
+  `memory.nudge_interval` or `skills.creation_nudge_interval` (default 10 each) is
+  above 0. It replays the conversation, page text included, and asks itself what to
+  save. Only memory and skill tools are allowed (a thread whitelist).
+- *Curator* (`agent/curator.py`, `curator.enabled`, default true). Two parts: a fixed
+  pass that marks unused agent-made skills stale and archives them (recoverable with
+  `hermes curator restore`; it removes, never adds), and an optional LLM pass
+  (`curator.consolidate`, default false) that runs a second `AIAgent` with
+  `skill_manage`.
+
+**Can the writes be caught?** Yes. Both second agents run in the same process and
+dispatch tools through `agent/tool_executor.py`, which calls
+`resolve_pre_tool_block` (so twin-guard's `pre_tool_call`) before the memory and
+skill tools run, and their model calls go through `llm_execution` (the redactor).
+Only the curator's fixed pass skips hooks. Today twin-guard does not list `memory`
+or `skill_manage`, so it asks for approval; in the background thread Hermes answers
+that with an automatic deny. That is fail closed, with one gap: approvals are cached
+per session key, and in the CLI that key is one process-wide value
+(`tools/approval.py`, `get_current_session_key`), so a foreground "session" or
+"always" answer could let a later background write through. Hence decision below.
+
+**Off for now** ✓ (principal, 2026-12-12). twin-guard refuses to start (same
+fail-closed mode as R2) unless `memory.nudge_interval` and
+`skills.creation_nudge_interval` are 0 and `curator.enabled` is off. Each test
+copies how Hermes reads the value: the intervals go through `int()` and anything
+that fails counts as 10 (on); the curator uses `bool()`, so the string `"false"` is
+on and only false, 0, null or empty is off.
+
+**Hermes's own staging.** 0.19.0 has `memory.write_approval` and
+`skills.write_approval` (default false; `tools/write_approval.py`). When true, a
+write is not committed: skill writes and every background write are staged as
+`<HERMES_HOME>/pending/{memory,skills}/<id>.json`; a foreground memory write in the
+CLI asks inline. The principal reviews with `/memory pending`, `/skills pending`,
+`/skills diff <id>`, and approves or rejects by id. A failed stage loses the write
+rather than committing it. TWIN-EVAL-001 already named these settings for DC-04.
+
+#### W1. The review path
+| | Option | Effect |
+|---|---|---|
+| A | Hermes staging: twin-guard refuses to start unless both `write_approval` settings are true; `twin.toml` lists `memory` and `skill_manage` as reversible and reaching no one, so twin-guard lets them through to the stage | no new code paths; covers foreground and background; review happens in Hermes (`/memory`, `/skills`), records live in the Hermes home, not in git |
+| B | twin-guard's own path: `pre_tool_call` blocks `memory` and `skill_manage` and writes each proposed change as a note under the knowledge repo's `notes/proposed/` | review in git next to the other notes; new code that writes outside the plugin; applying an approved change is a manual edit or a new script |
+| C | A plus a script that copies pending records into `notes/proposed/` for review in git | both views; two places to keep in step; approval still by id in Hermes |
+
+Decision: open.
+
 ## 3. Further Considerations
 
 ### 3.1 Alternatives considered
@@ -463,6 +518,7 @@ requirement ID as in TWIN-TP-001; integration tests IT-1 to IT-5 on the pinned
 install.
 
 ## Implementation History
+- 2026-12-12: section 2.11 (self-written memory and skills) drafted from the 0.19.0 source; background review and curator off, enforced at start-up; W1 open.
 - 2026-12-12: C1, R1 and R2 decided (all A) and built: gate rule for typed addresses, `redactor.py` as `llm_execution` middleware, side-task start-up check (TWIN-TCR-004).
 - 2026-12-12: first real-model run (TWIN-TCR-003). Fixed: JSON-escaped hidden text; block message now says not to guess addresses. K1 decided (A) and built (`link_hosts`).
 - 2026-12-12: sections 2.7 (output filter; O1 decided B and built) and 2.8 (Tool Search bridge) drafted; T1 decided (A) and built. Decision log run end to end under hermes-agent 0.19.0 (TWIN-TCR-002).
@@ -475,6 +531,7 @@ install.
 ## References
 [1] TWIN-SRS-001, 0.1. [2] TWIN-ARC-001, 0.1, sections 5.2 and 6.1. [3] TWIN-EVAL-001,
 0.1, section 4. [4] ADR 0001 and 0005. [5] TWIN-TP-001, 0.1. [6] hermes-agent 0.19.0
-source: `hermes_cli/plugins.py`, `hermes_cli/middleware.py`, `model_tools.py`.
+source: `hermes_cli/plugins.py`, `hermes_cli/middleware.py`, `model_tools.py`,
+`agent/background_review.py`, `agent/curator.py`, `tools/write_approval.py`.
 [7] TOML v1.0.0, toml.io (not yet saved). [8] Python 3.13 docs, `tomllib` (not yet
 saved). [9] RFC 8259 (not yet saved).

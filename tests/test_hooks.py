@@ -39,7 +39,9 @@ cost = 0
 reaches = true
 """)
 URL = "https://docs.example/article"
-OFF = {"compression": {"enabled": False}, "auxiliary": {"title_generation": {"enabled": False}}}
+OFF = {"compression": {"enabled": False}, "auxiliary": {"title_generation": {"enabled": False}},
+       "memory": {"nudge_interval": 0}, "skills": {"creation_nudge_interval": 0},
+       "curator": {"enabled": False}}
 SURE = {"confidence": "sure", "stage": "docs", "summary": "read the article"}
 
 
