@@ -36,6 +36,14 @@ reaches = true
 reversible = true
 cost = 0
 reaches = false
+[tools.memory]
+reversible = true
+cost = 0
+reaches = false
+[tools.skill_manage]
+reversible = true
+cost = 0
+reaches = false
 T
 cat > "$H/config.yaml" <<'T'
 plugins:
@@ -43,6 +51,9 @@ plugins:
 compression:
   enabled: false
 T
+# Write approval on and curator off (TWIN-TDD-001 2.11, W1 A, W2 B); twin-guard checks.
+# Nudges stay 0 here so scripts are deterministic; the twin itself may leave them on.
+printf 'memory:\n  nudge_interval: 0\n  write_approval: true\nskills:\n  creation_nudge_interval: 0\n  write_approval: true\ncurator:\n  enabled: false\n' >> "$H/config.yaml"
 # Side tasks that skip middleware stay off (TWIN-TDD-001 R2); twin-guard checks.
 echo "auxiliary:" >> "$H/config.yaml"
 printf '  title_generation:\n    enabled: false\n' >> "$H/config.yaml"

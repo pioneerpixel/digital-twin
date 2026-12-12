@@ -29,6 +29,19 @@ cost = 0
 reaches = true                  # decision S2: every search waits for approval
 seeds = "search"                # result addresses join the seen set
 
+# Memory and skill writes (TWIN-TDD-001 2.11, decision W1 A). twin-guard starts only when
+# Hermes's memory.write_approval and skills.write_approval are true, so a write is staged
+# for the principal's review (/memory pending, /skills diff), never saved directly.
+[tools.memory]
+reversible = true               # staged, not saved, until the principal approves
+cost = 0
+reaches = false
+
+[tools.skill_manage]
+reversible = true
+cost = 0
+reaches = false
+
 # Hermes Tool Search bridge (TWIN-TDD-001 2.8, decision T1). The twin's Hermes config
 # turns it off (tools.tool_search.enabled: off); these keep it quiet if it is ever on.
 [tools.tool_search]
