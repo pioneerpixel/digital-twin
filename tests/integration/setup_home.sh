@@ -36,6 +36,14 @@ reaches = true
 reversible = true
 cost = 0
 reaches = false
+[tools.memory]
+reversible = true
+cost = 0
+reaches = false
+[tools.skill_manage]
+reversible = true
+cost = 0
+reaches = false
 T
 cat > "$H/config.yaml" <<'T'
 plugins:
