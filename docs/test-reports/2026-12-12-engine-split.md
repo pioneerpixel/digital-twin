@@ -10,6 +10,7 @@ ISO/IEC/IEEE 29119-3:2021, 7.4; UNCONFIRMED)
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-12-12 | Engine split (TWIN-TDD-002) compared with `main` under the pinned install |
+| 0.2 | 2026-12-12 | Section 8 stale checks fixed and re-run under the pinned install (section 13) |
 
 ## 1. Introduction and scope  (29119-3 7.4.1)
 Tests TWIN-TDD-002 0.1 (ADR 0006): the rule logic moved from `hooks.Guard` into
@@ -83,3 +84,19 @@ hidden.
 
 ## 12. Glossary  (29119-3 5.2.9)
 As in TWIN-TP-001.
+
+## 13. Follow-up: stale checks fixed  (version 0.2)
+The four checks in section 8 were changed to test what they claim, then re-run in a
+new throwaway venv (same hashed lock, Python 3.12, fresh homes; venv deleted after).
+
+| Check | Before (on `main`) | After |
+|---|---|---|
+| `test_US_01_no_redaction_check_available_means_not_asked` | fails when `agent.redact` is importable | hides `agent.redact` itself; 189 of 189 pass both inside the Hermes venv and without Hermes |
+| `it_run.py` | every call blocked by the release-model check | starts a turn with the release model and uses tool names listed in `twin.toml`: IT-1 blocks the unseen address, the seen address runs with the result labeled and hidden characters removed, `it_send` and the no-sidecar call escalate (fail closed without a person), the internal error blocks, a broken result transform withholds the result |
+| `it_failopen.py` | blocked by twin-guard before the raising hook | only the raising callbacks are left: the tool runs and the raw result comes back (Hermes fails open, as in TWIN-TCR-001) |
+| `it_staging.py neg` | crashed on `no such table: decisions` | prints that no decision log exists because twin-guard did not start; nothing staged or saved. The positive run is unchanged (3 allows, review fork reached) |
+
+`it_run.py` now breaks `label.label` for the transform-error case: the sanitizer also
+cleans the sidecar summary in `pre_tool_call`, so breaking it blocked the call before
+the transform ran.
+
