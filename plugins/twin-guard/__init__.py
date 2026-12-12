@@ -32,6 +32,7 @@ def register(ctx, config_path=None):
         log.error("twin-guard: %s", exc)
         ctx.register_hook("pre_tool_call", hooks.config_error_block(str(exc)))
         ctx.register_hook("transform_llm_output", hooks.config_error_reply(str(exc)))
+        ctx.register_middleware("llm_execution", hooks.config_error_execution(str(exc)))
         return None
     hooks.wire(ctx, hooks.Guard(cfg, conn))
     if cfg["verdict_command"]:

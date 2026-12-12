@@ -101,7 +101,7 @@ class TestFN15WiredGate(unittest.TestCase):
 
     def test_FN_15_sidecar_bound_to_its_own_call(self):
         ctx, guard = wired()
-        guard.remember("s1", URL, "principal")
+        guard.remember("s1", URL, "link")   # a listed host, so only confidence decides (C1)
         mw = ctx.middleware["tool_request"][0]
         mw(tool_name="web_extract", args={"urls": [URL], "twin": SURE}, tool_call_id="a")
         b = mw(tool_name="web_extract", args={"urls": [URL]}, tool_call_id="b")["args"]
@@ -115,7 +115,7 @@ class TestUS01ShownInFull(unittest.TestCase):
         ctx, guard = wired()
         guard.redact = lambda text: text.replace("sk-secretvalue", "sk-...")
         url = "https://docs.example/sk-secretvalue"
-        guard.remember("s1", url, "principal")
+        guard.remember("s1", url, "link")   # a listed host, so only confidence decides (C1)
         res = call(ctx, "web_extract", {"urls": [url]})
         self.assertEqual(res["action"], "block")
         self.assertIn("not be shown in full", res["message"])
@@ -131,7 +131,7 @@ class TestUS01ShownInFull(unittest.TestCase):
 
     def test_US_01_full_request_is_asked(self):
         ctx, guard = wired()
-        guard.remember("s1", URL, "principal")
+        guard.remember("s1", URL, "link")   # a listed host, so only confidence decides (C1)
         res = call(ctx, "web_extract", {"urls": [URL]})
         self.assertEqual(res["action"], "approve")
         self.assertIn(f"Address: {URL}", res["message"])
@@ -148,14 +148,14 @@ class TestFN16WiredUnknown(unittest.TestCase):
 class TestFN17WiredConfidence(unittest.TestCase):
     def test_FN_17_missing_sidecar_escalates(self):
         ctx, guard = wired()
-        guard.remember("s1", URL, "principal")
+        guard.remember("s1", URL, "link")   # a listed host, so only confidence decides (C1)
         res = call(ctx, "web_extract", {"urls": [URL]})
         self.assertEqual(res["action"], "approve")
         self.assertIn("model is not sure", res["message"])
 
     def test_FN_17_missing_call_id_escalates(self):
         ctx, guard = wired()
-        guard.remember("s1", URL, "principal")
+        guard.remember("s1", URL, "link")   # a listed host, so only confidence decides (C1)
         res = call(ctx, "web_extract", {"urls": [URL], "twin": SURE}, call_id="")
         self.assertEqual(res["action"], "approve")
 
@@ -199,7 +199,7 @@ class TestSEC05WiredOutbound(unittest.TestCase):
     def test_SEC_05_approval_shows_addresses_in_full(self):
         ctx, guard = wired()
         long_url = URL + "?" + "q=" + "a" * 200
-        guard.remember("s1", long_url, "principal")
+        guard.remember("s1", long_url, "link")   # a listed host, so only confidence decides (C1)
         res = call(ctx, "web_extract", {"urls": [long_url]})
         self.assertIn("Address: " + long_url, res["message"])
 
@@ -321,6 +321,37 @@ class TestIF05Seeding(unittest.TestCase):
         ctx.hooks["post_tool_call"][0](tool_name="web_extract", args={}, result=result,
                                        session_id="s1", status="ok")
 
+    def test_C1_typed_address_runs_when_model_not_sure(self):
+        ctx, guard = wired()
+        ctx.hooks["pre_llm_call"][0](session_id="s1", user_message=f"please read {URL}")
+        res = call(ctx, "web_extract", {"urls": [URL], "twin": dict(SURE, confidence="not sure")})
+        self.assertIsNone(res)
+        row = guard.conn.execute("SELECT twin_decision_confidence, twin_decision_choice "
+                                 "FROM decisions").fetchone()
+        self.assertEqual(tuple(row), ("not sure", "allow"))   # the doubt is still logged
+
+    def test_C1_link_or_search_address_not_sure_still_asks(self):
+        for origin in ("link", "search"):
+            with self.subTest(origin=origin):
+                ctx, guard = wired()
+                guard.remember("s1", URL, origin)
+                res = call(ctx, "web_extract", {"urls": [URL], "twin": dict(SURE, confidence="not sure")})
+                self.assertEqual(res["action"], "approve")
+
+    def test_C1_mixed_origins_not_sure_asks(self):
+        ctx, guard = wired()
+        guard.remember("s1", URL, "principal")
+        guard.remember("s1", "https://docs.example/more", "link")
+        res = call(ctx, "web_extract", {"urls": [URL, "https://docs.example/more"],
+                                        "twin": dict(SURE, confidence="not sure")})
+        self.assertEqual(res["action"], "approve")
+
+    def test_C1_risky_tool_still_asks(self):
+        ctx, _ = wired()
+        ctx.hooks["pre_llm_call"][0](session_id="s1", user_message=f"search {URL}")
+        res = call(ctx, "web_search", {"query": URL, "twin": SURE})
+        self.assertEqual(res["action"], "approve")
+
     def test_K1_link_to_listed_host_runs(self):
         ctx, _ = wired()
         self._seed_page(ctx, "see https://docs.example/more")
@@ -386,7 +417,7 @@ class TestRegister(unittest.TestCase):
         ctx = FakeCtx()
         with tempfile.TemporaryDirectory() as d:
             tg.register(ctx, config_path=Path(d) / "twin.toml")
-        self.assertEqual(list(ctx.middleware), [])
+        self.assertEqual(list(ctx.middleware), ["llm_execution"])   # sends only a stub (SEC-13)
         res = ctx.hooks["pre_tool_call"][0](tool_name="web_extract", args={})
         self.assertEqual(res["action"], "block")
         self.assertIn("configuration error", res["message"])
@@ -405,7 +436,7 @@ class TestRegister(unittest.TestCase):
         self.assertEqual(sorted(ctx.hooks), ["post_tool_call", "pre_llm_call",
                                              "pre_tool_call", "transform_llm_output",
                                              "transform_tool_result"])
-        self.assertEqual(sorted(ctx.middleware), ["llm_request", "tool_request"])
+        self.assertEqual(sorted(ctx.middleware), ["llm_execution", "llm_request", "tool_request"])
 
 
 if __name__ == "__main__":

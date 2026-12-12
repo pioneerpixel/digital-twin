@@ -38,7 +38,7 @@ import tomllib
 from types import MappingProxyType
 
 TOP_KEYS = {"budget", "tools", "agent_id", "db_path", "verdict_command", "release",
-            "output_hosts", "link_hosts"}
+            "output_hosts", "link_hosts", "redact_names"}
 RELEASE_KEYS = {"version", "semconv_commit", "model", "policy"}
 TOOL_KEYS = {"reversible", "cost", "reaches", "address_args", "seeds"}
 SEEDS = ("search", "links")
@@ -73,6 +73,9 @@ def parse(text):
         raise ConfigError(f"[release] must set exactly {sorted(RELEASE_KEYS)} as strings")
     hosts = _host_list(data, "output_hosts")
     link_hosts = _host_list(data, "link_hosts")
+    names = data.get("redact_names", [])
+    if not (isinstance(names, list) and all(isinstance(n, str) and n.strip() for n in names)):
+        raise ConfigError("redact_names must be a list of non-empty strings")
     tools = data.get("tools", {})
     if not isinstance(tools, dict):
         raise ConfigError("tools must be a table")
@@ -95,6 +98,7 @@ def parse(text):
         "agent_id": data["agent_id"], "db_path": data["db_path"],
         "verdict_command": verdict_command, "release": MappingProxyType(dict(release)),
         "output_hosts": hosts, "link_hosts": link_hosts,
+        "redact_names": tuple(n.strip() for n in names),
     })
 
 
