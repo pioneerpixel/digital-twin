@@ -150,6 +150,7 @@ only this section and the config change.
 | 0003 | Run on a small existing host as its own user (interim; VPS later) | proposed |
 | 0004 | Store the decision log in SQLite | proposed |
 | 0005 | Configuration, secrets; messaging via Hermes gateways | proposed |
+| 0006 | Keep the twin's rules in a harness-neutral core; Hermes code lives in an adapter | proposed |
 
 ## 10. Quality Requirements
 
