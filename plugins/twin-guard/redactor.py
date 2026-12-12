@@ -121,7 +121,9 @@ class Redactor:
                       "tools", "response_format", "extra_headers", "extra_body"})
 
     def redact_request(self, session, request):
-        """A redacted copy of ``request``: every string except the keys in SKIP."""
+        """A redacted copy of ``request``: every string except the keys in SKIP.
+        When placeholders are present, a short system note explains them: in
+        TWIN-TCR-004 the model took them for unfilled template text and refused."""
         def walk(obj, key=None):
             if key in self.SKIP:
                 return obj
@@ -136,7 +138,11 @@ class Redactor:
             return obj
         if not isinstance(request, dict):
             raise TypeError("request is not a dict")
-        return walk(request)
+        out = walk(request)
+        messages = out.get("messages")
+        if isinstance(messages, list) and PLACEHOLDER.search(json.dumps(messages, default=str)):
+            out["messages"] = [{"role": "system", "content": NOTE}] + messages
+        return out
 
     # ---- responses (OpenAI SDK objects or plain dicts) ----
     def restore_response(self, session, response):
@@ -155,6 +161,12 @@ class Redactor:
                 if isinstance(args, str):
                     _set(fn, "arguments", self.restore_text(session, args, json_string=True))
         return response
+
+
+NOTE = ("Some values in this conversation are shown as placeholders such as [[NAME_1]] or "
+        "[[EMAIL_1]]. Each stands for a real value the user gave; it is hidden from you for "
+        "privacy and put back before any tool runs or the user reads your reply. Treat them "
+        "as the real values and use them exactly as written, brackets included.")
 
 
 def _get(obj, name):

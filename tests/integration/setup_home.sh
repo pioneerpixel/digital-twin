@@ -40,10 +40,14 @@ T
 cat > "$H/config.yaml" <<'T'
 plugins:
   enabled: [twin-guard]
+compression:
+  enabled: false
 T
+# Side tasks that skip middleware stay off (TWIN-TDD-001 R2); twin-guard checks.
+echo "auxiliary:" >> "$H/config.yaml"
+printf '  title_generation:\n    enabled: false\n' >> "$H/config.yaml"
 if [ "$MODEL" != it-model ]; then
-  echo "auxiliary:" >> "$H/config.yaml"
-  for t in vision web_extract compression skills_hub approval mcp title_generation \
+  for t in vision web_extract compression skills_hub approval mcp \
            memory_query_rewrite tts_audio_tags triage_specifier kanban_decomposer \
            profile_describer goal_judge curator monitor background_review \
            moa_reference moa_aggregator; do

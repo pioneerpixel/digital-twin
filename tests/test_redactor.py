@@ -85,13 +85,20 @@ class TestSEC13Request(unittest.TestCase):
                            "name": "it_send", "arguments": json.dumps({"to": EMAIL})}}]},
                    {"role": "tool", "tool_call_id": "c1", "content": f"sent to {EMAIL}"}]}
         out = r.redact_request("s", req)
-        dumped = json.dumps(out["messages"])
+        dumped = json.dumps(out["messages"][1:])
         self.assertNotIn(EMAIL, dumped)
         self.assertNotIn("Alex Example", dumped)
         self.assertEqual(out["model"], "m")
         self.assertEqual(out["tools"], req["tools"])          # code-written schemas untouched
-        self.assertEqual(out["messages"][2]["tool_calls"][0]["function"]["name"], "it_send")
+        self.assertEqual(out["messages"][3]["tool_calls"][0]["function"]["name"], "it_send")
         self.assertIn(EMAIL, json.dumps(req))                   # the original is not changed
+
+    def test_SEC_13_note_added_only_when_placeholders_present(self):
+        r = R.Redactor(NAMES)
+        out = r.redact_request("s", {"messages": [{"role": "user", "content": EMAIL}]})
+        self.assertEqual(out["messages"][0], {"role": "system", "content": R.NOTE})
+        plain = r.redact_request("s", {"messages": [{"role": "user", "content": "hi"}]})
+        self.assertEqual(plain["messages"], [{"role": "user", "content": "hi"}])
 
     def test_SEC_13_response_restored_text_and_tool_args(self):
         r = R.Redactor(NAMES)
@@ -157,6 +164,35 @@ class TestSEC13Wired(unittest.TestCase):
         mw(request={"model": "m", "messages": [{"role": "user", "content": EMAIL}]},
            next_call=lambda req: sent.append(req))
         self.assertNotIn(EMAIL, json.dumps(sent))
+
+
+class TestR2SideTasks(unittest.TestCase):
+    def test_R2_defaults_count_as_on(self):
+        self.assertEqual(tg.side_tasks_on({}), ["compression.enabled",
+                                                "auxiliary.title_generation.enabled"])
+
+    def test_R2_explicit_off_values(self):
+        for off in (False, "false", "no", "0", "Off"):
+            with self.subTest(off=off):
+                cfg = {"compression": {"enabled": off},
+                       "auxiliary": {"title_generation": {"enabled": off}}}
+                self.assertEqual(tg.side_tasks_on(cfg), [])
+
+    def test_R2_register_refuses_when_a_side_task_is_on(self):
+        import pathlib, tempfile
+        from tests.test_hooks import OFF
+        with tempfile.TemporaryDirectory() as d:
+            cfg = pathlib.Path(d, "twin.toml")
+            cfg.write_text('agent_id = "t"\ndb_path = "t.db"\n[release]\nversion = "1"\n'
+                           'semconv_commit = "c"\nmodel = "m"\npolicy = "p"\n')
+            hermes = dict(OFF, compression={"enabled": True})
+            ctx = FakeCtx()
+            tg.register(ctx, config_path=cfg, hermes_config=hermes)
+            self.assertEqual(sorted(ctx.middleware), ["llm_execution"])    # stub only
+            self.assertEqual(ctx.hooks["pre_tool_call"][0](tool_name="x")["action"], "block")
+            ok = FakeCtx()
+            tg.register(ok, config_path=cfg, hermes_config=OFF)
+            self.assertIn("llm_request", ok.middleware)
 
 
 class TestSEC13Config(unittest.TestCase):

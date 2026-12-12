@@ -425,7 +425,16 @@ Decision: **A** ✓ (principal, 2026-12-12).
 | A | The twin's Hermes config turns compression and title generation off, and twin-guard refuses to start if either is on | nothing leaves unredacted; long sessions are limited by the model's context window (1M tokens here), and sessions have no auto title |
 | B | Leave them on and document the gap | convenience; compressed history and titles go out raw |
 
-Decision: ? (A recommended).
+Decision: **A** ✓ (principal, 2026-12-12). twin-guard reads Hermes's config at start-up
+(`hermes_cli.config.load_config_readonly`). Anything but an explicit off value for
+`compression.enabled` or `auxiliary.title_generation.enabled` counts as on, and then
+twin-guard starts in its fail-closed mode: every tool blocked, only the stub request
+sent, and the reply replaced with the reason.
+
+**Placeholder note.** When a request carries placeholders, the redactor puts a short
+system note first. It says what they are and asks the model to use them as written.
+Without it, Nemotron took `[[NAME_1]]` for unfilled template text and refused to act
+(TWIN-TCR-004).
 
 ## 3. Further Considerations
 
@@ -454,6 +463,7 @@ requirement ID as in TWIN-TP-001; integration tests IT-1 to IT-5 on the pinned
 install.
 
 ## Implementation History
+- 2026-12-12: C1, R1 and R2 decided (all A) and built: gate rule for typed addresses, `redactor.py` as `llm_execution` middleware, side-task start-up check (TWIN-TCR-004).
 - 2026-12-12: first real-model run (TWIN-TCR-003). Fixed: JSON-escaped hidden text; block message now says not to guess addresses. K1 decided (A) and built (`link_hosts`).
 - 2026-12-12: sections 2.7 (output filter; O1 decided B and built) and 2.8 (Tool Search bridge) drafted; T1 decided (A) and built. Decision log run end to end under hermes-agent 0.19.0 (TWIN-TCR-002).
 - 2026-12-11: L2 decided (both, CLI default); decision log writer implemented (`decision_log.py`, migration 0001, `scripts/verdict.py`); 103 unit tests on Python 3.11 to 3.13; not yet run under Hermes.

@@ -39,6 +39,7 @@ cost = 0
 reaches = true
 """)
 URL = "https://docs.example/article"
+OFF = {"compression": {"enabled": False}, "auxiliary": {"title_generation": {"enabled": False}}}
 SURE = {"confidence": "sure", "stage": "docs", "summary": "read the article"}
 
 
@@ -416,7 +417,7 @@ class TestRegister(unittest.TestCase):
     def test_SEC_10_missing_config_blocks_every_tool(self):
         ctx = FakeCtx()
         with tempfile.TemporaryDirectory() as d:
-            tg.register(ctx, config_path=Path(d) / "twin.toml")
+            tg.register(ctx, config_path=Path(d) / "twin.toml", hermes_config=OFF)
         self.assertEqual(list(ctx.middleware), ["llm_execution"])   # sends only a stub (SEC-13)
         res = ctx.hooks["pre_tool_call"][0](tool_name="web_extract", args={})
         self.assertEqual(res["action"], "block")
@@ -430,7 +431,7 @@ class TestRegister(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             cfg = Path(d) / "twin.toml"
             cfg.write_text((tg.CONFIG_PATH.parent / "twin.example.toml").read_text())
-            tg.register(ctx, config_path=cfg)
+            tg.register(ctx, config_path=cfg, hermes_config=OFF)
             self.assertTrue((Path(d) / "twin.db").is_file())
         self.assertFalse(hasattr(ctx, "commands"))
         self.assertEqual(sorted(ctx.hooks), ["post_tool_call", "pre_llm_call",
