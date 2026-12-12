@@ -7,9 +7,10 @@ extra keyword arguments (ids, telemetry fields).
 """
 
 import functools
+import json
 import logging
 
-from . import addresses, gate, label, sanitizer, sidecar
+from . import addresses, decision_log, gate, label, sanitizer, sidecar
 
 log = logging.getLogger("twin_guard")
 
@@ -53,10 +54,14 @@ def _addresses(meta, args):
 class Guard:
     """twin-guard's runtime state: configuration, seen sets, pending sidecars."""
 
-    def __init__(self, config):
+    def __init__(self, config, conn):
         self.config = config
+        self.conn = conn        # decision log (sqlite3 connection)
         self.seen = {}          # session_id -> seen-address mapping
         self.pending = {}       # tool_call_id -> sidecar dict
+        self.models = {}        # session_id -> model Hermes reported
+        self.traces = {}        # turn_id -> trace_id (decision L1: one trace per turn)
+        self.open_rows = {}     # tool_call_id -> (trace_id, span_id)
 
     def seen_for(self, session_id):
         return self.seen.get(session_id, addresses.empty())
@@ -76,14 +81,54 @@ class Guard:
         return {"args": clean}
 
     def pre_tool_call(self, tool_name="", args=None, tool_call_id="",
-                      session_id="", **_):
+                      session_id="", turn_id="", **_):
         side = self.pending.pop(tool_call_id, None) if tool_call_id else None
+        release = self.config["release"]
+        model = self.models.get(session_id)
+        if model != release["model"]:
+            return block(f"model {model!r} is not release {release['version']}'s "
+                         f"model; bump the release before running tools")
+        decision, message = self._decide(tool_name, args, session_id, side)
+        trace_id = self.traces.setdefault(turn_id, decision_log.new_trace_id()) \
+            if turn_id else decision_log.new_trace_id()
+        span_id = decision_log.new_span_id()
+        meta = self.config["tools"].get(tool_name)
+        decision_log.open_row(
+            self.conn, trace_id=trace_id, span_id=span_id,
+            conversation_id=session_id or "", agent_id=self.config["agent_id"],
+            model=model, release=release["version"], meta=meta,
+            side=self._clean_side(side),
+            confidence="sure" if gate.is_sure(side.get("confidence") if side else None)
+            else "not sure",
+            choice=decision.value, start_time=decision_log.now_ns())
+        if tool_call_id:
+            self.open_rows[tool_call_id] = (trace_id, span_id)
+        return message
+
+    @staticmethod
+    def _clean_side(side):
+        if not side:
+            return None
+        extra = sorted(str(k) for k in side if k not in sidecar.SCHEMA["properties"])
+        if extra:
+            # FN-20: verdicts and anything else unexpected are dropped, not logged as data
+            log.warning("twin-guard dropped sidecar keys: %s", ", ".join(extra)[:200])
+        out = {}
+        if side.get("stage") in sidecar.STAGES:
+            out["stage"] = side["stage"]
+        if isinstance(side.get("summary"), str):
+            out["summary"] = sanitizer.sanitize(side["summary"])[:SUMMARY_MAX]
+        return out
+
+    def _decide(self, tool_name, args, session_id, side):
+        """The rules and the gate: (Decision, Hermes directive or None)."""
+        B = gate.Decision.BLOCK
         if not isinstance(args, dict):
-            return block(f"{tool_name}: arguments are not an object")
+            return B, block(f"{tool_name}: arguments are not an object")
         if ERROR_MARKER in args:
-            return block(f"{tool_name}: argument check failed")
+            return B, block(f"{tool_name}: argument check failed")
         if sidecar.KEY in args:
-            return block(f"{tool_name}: sidecar was not removed")
+            return B, block(f"{tool_name}: sidecar was not removed")
         meta = self.config["tools"].get(tool_name)
         seen = self.seen_for(session_id)
         violations, shown = [], []
@@ -96,11 +141,11 @@ class Guard:
             violations, gate.decide(dict(meta) if meta else None, confidence,
                                     self.config["budget"]))
         if decision is gate.Decision.BLOCK:
-            return block(f"{tool_name}: " + "; ".join(violations))
+            return decision, block(f"{tool_name}: " + "; ".join(violations))
         if decision is gate.Decision.ALLOW:
-            return None
-        return {"action": "approve",
-                "message": self._approval_text(tool_name, meta, side, shown)}
+            return decision, None
+        return decision, {"action": "approve",
+                          "message": self._approval_text(tool_name, meta, side, shown)}
 
     def _approval_text(self, tool_name, meta, side, shown):
         why = ("tool metadata unknown" if meta is None
@@ -115,10 +160,67 @@ class Guard:
             parts.append(f"Address: {url}")
         return "\n".join(parts)
 
+    # pre_llm_call: addresses in the principal's own message (origin "principal")
+    def pre_llm_call(self, session_id="", user_message=None, model=None, **_):
+        if isinstance(model, str) and model:
+            self.models[session_id] = model
+        for url in addresses.find_in_text(sanitizer.sanitize(user_message or "")
+                                          if isinstance(user_message, str) else ""):
+            self.remember(session_id, url, "principal")
+        return None
+
+    # post_tool_call: search results and page links (origins "search", "link")
+    def post_tool_call(self, tool_name="", result=None, session_id="",
+                       status="", tool_call_id="", **_):
+        row = self.open_rows.pop(tool_call_id, None) if tool_call_id else None
+        if row is not None:
+            decision_log.close_row(self.conn, trace_id=row[0], span_id=row[1],
+                                   status=status, end_time=decision_log.now_ns())
+        meta = self.config["tools"].get(tool_name)
+        seeds = meta.get("seeds") if meta else None
+        if seeds is None or status != "ok" or not isinstance(result, str):
+            return None
+        try:
+            data = json.loads(result)
+        except ValueError:
+            return None
+        if seeds == "search":
+            web = data.get("data", {}).get("web", []) if isinstance(data, dict) else []
+            for item in web if isinstance(web, list) else []:
+                if isinstance(item, dict) and isinstance(item.get("url"), str):
+                    self.remember(session_id, sanitizer.sanitize(item["url"]), "search")
+        elif seeds == "links":
+            pages = data.get("results", []) if isinstance(data, dict) else []
+            for page in pages if isinstance(pages, list) else []:
+                if not isinstance(page, dict) or page.get("error"):
+                    continue
+                url, content = page.get("url"), page.get("content")
+                if not isinstance(url, str) or not isinstance(content, str):
+                    continue
+                for link in addresses.links_in_page(sanitizer.sanitize(url),
+                                                    sanitizer.sanitize(content)):
+                    self.remember(session_id, link, "link")
+        return None
+
     def transform_tool_result(self, tool_name="", result=None, **_):
         if not isinstance(result, str):
             result = "" if result is None else str(result)
         return label.label(sanitizer.sanitize(result), f"tool:{tool_name}")
+
+
+def verdict_command(conn):
+    """/verdict SPAN_ID right|wrong (decision L2, opt-in)."""
+    def handler(raw_args=""):
+        parts = (raw_args or "").split()
+        if len(parts) != 2 or parts[1] not in decision_log.VERDICTS:
+            return "usage: /verdict SPAN_ID right|wrong"
+        try:
+            n = decision_log.record_verdict(conn, parts[0], parts[1])
+        except Exception as exc:  # noqa: BLE001
+            log.error("twin-guard /verdict failed: %r", exc)
+            return "verdict not recorded (error logged)"
+        return "verdict recorded" if n else f"no decision with span {parts[0]}"
+    return handler
 
 
 def config_error_block(message):
@@ -137,6 +239,8 @@ def wire(ctx, guard):
     ctx.register_hook(
         "pre_tool_call",
         guarded(lambda e: block("internal error; blocked"))(guard.pre_tool_call))
+    ctx.register_hook("pre_llm_call", guarded(lambda e: None)(guard.pre_llm_call))
+    ctx.register_hook("post_tool_call", guarded(lambda e: None)(guard.post_tool_call))
     ctx.register_hook(
         "transform_tool_result",
         guarded(lambda e: WITHHELD)(guard.transform_tool_result))

@@ -1,6 +1,6 @@
 # Technical Design Document: twin-guard hook wiring
 
-Document ID: TWIN-TDD-001 · Version: 0.1 · Date: 2026-12-11 · Status: draft
+Document ID: TWIN-TDD-001 · Version: 0.3 · Date: 2026-12-11 · Status: draft
 Author: {principal.name} · Reviewers: {principal.name}
 Template: templates/design-proposal.md (house template; KEP crosswalk)
 
@@ -152,6 +152,121 @@ model         middleware          pre_tool_call       tool        transform_tool
   |<----------------------------------------------- sanitized, labeled ------|
 ```
 
+### 2.5 Filling the seen set (added 2026-12-11, version 0.2)
+
+The seen set starts empty for each session, so until something fills it every fetch is
+blocked. Three sources fill it (TWIN-SR-IF-05), each from a hook Hermes 0.19.0 offers:
+
+| Origin | Hook | What Hermes passes | twin-guard does |
+|---|---|---|---|
+| principal | `pre_llm_call` | `user_message` (the turn's original message), `session_id`, `sender_id` (`agent/turn_context.py`) | extract addresses from the message text; add each with origin "principal" |
+| search | `post_tool_call` on `web_search` | the result: JSON `{"success", "data": {"web": [{"url", ...}]}}` (`tools/web_tools.py`) | add each `url` with origin "search" |
+| link | `post_tool_call` on `web_extract` | the result: per page `url`, `title`, `content` (markdown) | extract links from `content`, resolve against the page's `url`, add with origin "link" |
+
+All three run before the result reaches the model, and the guard wrapper makes a failure
+add nothing (so later fetches block) rather than raise. Only messages that reached the
+agent through Hermes's allowlisted channels arrive here (TWIN-SR-IF-01, a Hermes
+setting).
+
+Notes from the source: `web_extract` also accepts search-result objects (a dict with
+`url` or `href`) in `urls`; twin-guard currently blocks any non-string item, which is
+safe; accepting the dict form is a later convenience.
+
+#### S1. How addresses are found in text
+
+| | Option | For | Against |
+|---|---|---|---|
+| A | Only `http://` and `https://` addresses, matched by a strict pattern and then checked with `addresses.canonical` | simple; whatever matches still has to pass the same canonical check as fetches | misses bare domains ("example.org/page") |
+| B | Also bare domains | catches more of what people type | a sentence like "see notes.md" becomes a host; more false positives |
+
+Decision: **A** ✓ (principal, 2026-12-11). If the principal types a bare domain, the fetch is blocked and
+reported, and they can resend it with `https://`.
+
+#### S2. Is a web search itself outbound?
+
+A search sends the model's query text to a third-party search provider. That query is
+built by the model, so injected content could steer it to carry data out (the lethal
+trifecta note). The gate decides from `web_search`'s metadata in `twin.toml`:
+
+| | Option | Effect |
+|---|---|---|
+| A | `reaches = true` | every search waits for the principal's approval |
+| B | `reaches = false` | searches the model is sure of run without asking; logged |
+| C | `reaches = false`, but escalate when the query contains a seen address or more than N characters | fewer prompts, still catches obvious exfiltration; more code |
+
+Decision: **A** ✓ (principal, 2026-12-11) for version 1. It costs a prompt per search, which suits a
+first version run attended; the decision log will show whether C is worth building.
+
+### 2.6 Decision log writer (added 2026-12-11, version 0.3)
+
+Requirements: TWIN-SR-FN-19 (one `decisions` row per gated step, filled by code except
+stage, summary and confidence), FN-20 (the model can't write verdicts), FN-21 (the
+principal records a verdict), DB-01, DB-02, IF-04, SEC-06. Store: `twin.db`, SQLite,
+written with `sqlite3`, schema in numbered migration files (ADR 0004). Columns as signed
+off in the prompt v0.8 builder notes; attribute names follow the OpenTelemetry GenAI
+semantic conventions at commit e684020119d3 (status: Development), with dots replaced by
+underscores.
+
+**When a row is written.** `pre_tool_call` inserts the row when the gate decides
+(start time, metadata, confidence, choice); `post_tool_call` fills `end_time` and
+`status_code` for the same `tool_call_id`. A step blocked by Hermes or denied by the
+principal also reaches `post_tool_call` (status "blocked"), so every row is closed.
+If the insert fails, `pre_tool_call` blocks the step: no gated step runs unlogged.
+
+**Where each column comes from (all code, except the three marked model):**
+
+| Column | Source |
+|---|---|
+| trace_id, span_id | random W3C Trace Context ids: 16 and 8 bytes as hex (`secrets`); trace scope: decision L1 |
+| parent_span_id | NULL (no planning span yet, builder notes) |
+| start_time, end_time | Unix time in nanoseconds (OpenTelemetry's unit) |
+| status_code | OK if the tool ran, ERROR if it ran and failed, UNSET if it never ran |
+| gen_ai_operation_name | "execute_tool" |
+| gen_ai_agent_id | `agent_id` in `twin.toml` |
+| gen_ai_conversation_id | Hermes `session_id` |
+| gen_ai_request_model | the model Hermes reports in `pre_llm_call` (IF-04) |
+| twin_prompt_version | `[release] version` in `twin.toml` |
+| twin_decision_stage, _summary, _confidence | model, from the sidecar (D1); summary sanitized, at most 300 characters |
+| twin_decision_reversible, _cost, _reaches | tool metadata as the gate read it (NULL when unknown) |
+| twin_decision_choice | the gate's output: allow, block, escalate |
+| twin_decision_propensity | 1.0 (simple rule) |
+| twin_decision_verdict, _verdict_time | principal only (L2); NULL when written |
+
+**Release record (DB-02).** At start, twin-guard writes a `twin_versions` row for the
+configured release (version, semconv commit, model, policy) unless it exists. If Hermes
+later reports a model that differs from the release's model, every tool call is blocked
+until the release is bumped: rows must never claim the wrong release (SEC-11).
+
+**FN-20.** The writer's functions take no verdict arguments, and no tool or hook path
+reaches the verdict columns. The model has no SQL access (terminal and code execution
+disabled, ADR 0001). Any sidecar key outside stage, summary, confidence and reason
+(for example a model-written verdict) is dropped and logged as a warning.
+
+#### L1. What one trace covers
+
+Hermes gives each turn (one principal message and the agent's work on it) a `turn_id`,
+and each conversation a `session_id`.
+
+| | Option | Effect |
+|---|---|---|
+| A | One trace per turn; `gen_ai_conversation_id` = session | matches the OpenTelemetry GenAI shape (an agent invocation per request, conversations grouped by id); a task that spans several messages is several traces, joined by conversation id |
+| B | One trace per session | one task (sessions are task-sized, DC-03) is one trace, as note 202612110801 puts it; trace id and conversation id then say the same thing |
+
+Decision: **A** ✓ (principal, 2026-12-11).
+
+#### L2. How the principal records a verdict
+
+| | Option | For | Against |
+|---|---|---|---|
+| A | A standard-library command-line script run by the principal (`verdict.py --db PATH SPAN_ID right|wrong`) | entirely outside Hermes, so the model has no path to it | needs a shell on the host |
+| B | A Hermes slash command registered by twin-guard (`/verdict`) | works from any chat gateway, including a phone | runs inside Hermes; relies on Hermes only accepting commands from the allowlisted principal |
+
+Decision: **both, A as default** ✓ (principal, 2026-12-11). `scripts/verdict.py` always
+works and also lists recent decisions without a verdict (`--list`). `/verdict` calls the
+same function but is registered only when `twin.toml` sets `verdict_command = true`
+(default false). Verdict values are `right` and `wrong` (a CHECK constraint in the
+schema), the author's default, open to change before release ?.
+
 ## 3. Further Considerations
 
 ### 3.1 Alternatives considered
@@ -179,7 +294,10 @@ requirement ID as in TWIN-TP-001; integration tests IT-1 to IT-5 on the pinned
 install.
 
 ## Implementation History
+- 2026-12-11: L2 decided (both, CLI default); decision log writer implemented (`decision_log.py`, migration 0001, `scripts/verdict.py`); 103 unit tests on Python 3.11 to 3.13; not yet run under Hermes.
+- 2026-12-11: section 2.6 (decision log writer) drafted; L1 and L2 open. L1 decided (A).
 - 2026-12-11: drafted. D1 decided: sidecar argument (A). D2 decided: TOML (A).
+- 2026-12-11: section 2.5 (seen-set filling) drafted; S1 and S2 decided (A, A); implemented with tests.
 - 2026-12-11: wiring implemented in `plugins/twin-guard/` (config, sidecar, label, hooks); unit tests only, not yet run under Hermes.
 
 ## References

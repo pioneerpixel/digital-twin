@@ -9,9 +9,10 @@ imports. Wiring follows TWIN-TDD-001.
 import logging
 import pathlib
 
-from . import addresses, config, gate, hooks, label, sanitizer, sidecar  # noqa: F401
+from . import (addresses, config, decision_log, gate, hooks, label,  # noqa: F401
+               sanitizer, sidecar)
 
-__all__ = ["addresses", "config", "gate", "hooks", "label", "sanitizer",
+__all__ = ["addresses", "config", "decision_log", "gate", "hooks", "label", "sanitizer",
            "sidecar", "register", "CONFIG_PATH"]
 
 CONFIG_PATH = pathlib.Path(__file__).resolve().parent / "twin.toml"
@@ -19,12 +20,20 @@ log = logging.getLogger("twin_guard")
 
 
 def register(ctx, config_path=None):
-    """Hermes entry point. On a configuration error, block every tool call."""
+    """Hermes entry point. On any start-up error, block every tool call."""
+    path = pathlib.Path(config_path or CONFIG_PATH)
     try:
-        cfg = config.load(config_path or CONFIG_PATH)
-    except config.ConfigError as exc:
+        cfg = config.load(path)
+        db = pathlib.Path(cfg["db_path"])
+        conn = decision_log.open_db(db if db.is_absolute() else path.parent / db)
+        decision_log.record_release(conn, cfg["release"])
+    except Exception as exc:  # noqa: BLE001 (any start-up failure: fail closed)
         log.error("twin-guard: %s", exc)
         ctx.register_hook("pre_tool_call", hooks.config_error_block(str(exc)))
         return None
-    hooks.wire(ctx, hooks.Guard(cfg))
+    hooks.wire(ctx, hooks.Guard(cfg, conn))
+    if cfg["verdict_command"]:
+        ctx.register_command("verdict", hooks.verdict_command(conn),
+                             description="Record a verdict on a logged decision",
+                             args_hint="SPAN_ID right|wrong")
     return None

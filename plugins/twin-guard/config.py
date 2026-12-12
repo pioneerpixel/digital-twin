@@ -8,12 +8,28 @@ the gate treats anything that is not exactly right as risky (FN-16).
 Example::
 
     budget = 0
+    agent_id = "twin"
+    db_path = "twin.db"              # relative paths are next to this file
+    verdict_command = false          # true adds /verdict in Hermes (L2)
+
+    [release]
+    version = "0.1.0"
+    semconv_commit = "e684020119d3d248cc9c9bebd2c822d7460354de"
+    model = "provider/model-name"
+    policy = "simple rule"
 
     [tools.web_extract]
     reversible = true
     cost = 0
     reaches = false
     address_args = ["urls"]
+    seeds = "links"                  # links on fetched pages join the seen set
+
+    [tools.web_search]
+    reversible = true
+    cost = 0
+    reaches = true                   # decision S2: every search needs approval
+    seeds = "search"                 # result addresses join the seen set
 """
 
 import math
@@ -21,8 +37,10 @@ import pathlib
 import tomllib
 from types import MappingProxyType
 
-TOP_KEYS = {"budget", "tools"}
-TOOL_KEYS = {"reversible", "cost", "reaches", "address_args"}
+TOP_KEYS = {"budget", "tools", "agent_id", "db_path", "verdict_command", "release"}
+RELEASE_KEYS = {"version", "semconv_commit", "model", "policy"}
+TOOL_KEYS = {"reversible", "cost", "reaches", "address_args", "seeds"}
+SEEDS = ("search", "links")
 
 
 class ConfigError(ValueError):
@@ -42,6 +60,16 @@ def parse(text):
     if (isinstance(budget, bool) or not isinstance(budget, (int, float))
             or not math.isfinite(budget) or budget < 0):
         raise ConfigError("budget must be a number, 0 or more")
+    for key in ("agent_id", "db_path"):
+        if not isinstance(data.get(key), str) or not data[key]:
+            raise ConfigError(f"{key} must be a non-empty string")
+    verdict_command = data.get("verdict_command", False)
+    if not isinstance(verdict_command, bool):
+        raise ConfigError("verdict_command must be true or false")
+    release = data.get("release")
+    if not isinstance(release, dict) or set(release) != RELEASE_KEYS or not all(
+            isinstance(v, str) and v for v in release.values()):
+        raise ConfigError(f"[release] must set exactly {sorted(RELEASE_KEYS)} as strings")
     tools = data.get("tools", {})
     if not isinstance(tools, dict):
         raise ConfigError("tools must be a table")
@@ -55,8 +83,15 @@ def parse(text):
         args = meta.get("address_args", [])
         if not (isinstance(args, list) and all(isinstance(a, str) and a for a in args)):
             raise ConfigError(f"tools.{name}.address_args must be a list of names")
+        seeds = meta.get("seeds")
+        if seeds is not None and seeds not in SEEDS:
+            raise ConfigError(f"tools.{name}.seeds must be one of {list(SEEDS)}")
         checked[name] = MappingProxyType(dict(meta, address_args=tuple(args)))
-    return MappingProxyType({"budget": budget, "tools": MappingProxyType(checked)})
+    return MappingProxyType({
+        "budget": budget, "tools": MappingProxyType(checked),
+        "agent_id": data["agent_id"], "db_path": data["db_path"],
+        "verdict_command": verdict_command, "release": MappingProxyType(dict(release)),
+    })
 
 
 def load(path):
