@@ -8,6 +8,7 @@ db_path = "twin.db"             # decision log; relative paths are next to this 
 verdict_command = false         # true adds /verdict in Hermes; verdict.py always works
 output_hosts = []               # hosts the reply may link to; others are defanged (SEC-03)
 link_hosts = []                 # page links to these hosts open freely; others ask (K1)
+redact_names = []               # names replaced before the model sees them (SEC-13); keep this file private
 
 [release]                       # recorded in twin_versions; bump on any change
 version = "0.1.0"

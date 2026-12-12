@@ -11,7 +11,8 @@ import json
 import logging
 import threading
 
-from . import addresses, decision_log, gate, label, output_filter, sanitizer, sidecar
+from . import (addresses, decision_log, gate, label, output_filter, redactor,
+               sanitizer, sidecar)
 
 log = logging.getLogger("twin_guard")
 
@@ -66,6 +67,7 @@ class Guard:
         self.open_rows = {}     # tool_call_id -> (trace_id, span_id)
         self.lock = threading.Lock()
         self.redact = None      # Hermes's display redaction; looked up when None
+        self.redactor = redactor.Redactor(config["redact_names"]) if config else None
 
     def seen_for(self, session_id):
         return self.seen.get(session_id, addresses.empty())
@@ -74,6 +76,27 @@ class Guard:
         # post_tool_call can run in parallel worker threads (Hermes 0.19.0)
         with self.lock:
             self.seen[session_id] = addresses.add(self.seen_for(session_id), url, origin)
+
+    # llm_execution middleware: the redactor around the provider call (SEC-13, R1 A)
+    def llm_execution(self, request=None, next_call=None, session_id="", **_):
+        """Never raises before calling ``next_call``: Hermes 0.19.0 would then send the
+        original request. On a redaction error the stub goes out instead."""
+        try:
+            outgoing = self.redactor.redact_request(session_id or "", request)
+        except Exception as exc:  # noqa: BLE001
+            log.error("twin-guard redaction failed, request withheld: %r", type(exc).__name__)
+            try:
+                outgoing = redactor.stub_request(request)
+            except Exception:  # noqa: BLE001
+                outgoing = redactor.stub_request(None)
+            return next_call(outgoing)
+        response = next_call(outgoing)     # provider errors propagate unchanged
+        try:
+            self.redactor.restore_response(session_id or "", response)
+        except Exception as exc:  # noqa: BLE001
+            log.error("twin-guard restore failed; reply keeps placeholders: %r",
+                      type(exc).__name__)
+        return response
 
     # llm_request middleware: offer the sidecar on every tool
     def llm_request(self, request=None, **_):
@@ -137,15 +160,19 @@ class Guard:
             return B, block(f"{tool_name}: sidecar was not removed")
         meta = self.config["tools"].get(tool_name)
         seen = self.seen_for(session_id)
-        violations, shown, unlisted = [], [], []
+        violations, shown, unlisted, origins = [], [], [], []
         for ok, url in _addresses(meta, args):
             shown.append(url)
             if not ok or not addresses.is_allowed(seen, url):
                 violations.append(f"address not seen: {url}")
-            elif (addresses.origin_of(seen, url) == "link"
-                  and addresses.host_of(url) not in self.config["link_hosts"]):
+                continue
+            origins.append(addresses.origin_of(seen, url))
+            if (origins[-1] == "link"
+                    and addresses.host_of(url) not in self.config["link_hosts"]):
                 unlisted.append(url)    # decision K1: a page chose it, host not trusted
         confidence = side.get("confidence") if side else None
+        if origins and all(o == "principal" for o in origins):
+            confidence = "sure"         # decision C1: the person typed every address
         decision = gate.resolve(
             violations, gate.decide(dict(meta) if meta else None, confidence,
                                     self.config["budget"]))
@@ -278,6 +305,13 @@ def config_error_block(message):
     return pre_tool_call
 
 
+def config_error_execution(message):
+    """llm_execution used when configuration failed: nothing real goes out (SEC-13)."""
+    def llm_execution(request=None, next_call=None, **_):
+        return next_call(redactor.stub_request(request))
+    return llm_execution
+
+
 def config_error_reply(message):
     """transform_llm_output used when configuration failed: no unfiltered reply."""
     def transform_llm_output(**_):
@@ -288,6 +322,7 @@ def config_error_reply(message):
 def wire(ctx, guard):
     """Register the guarded callbacks on a Hermes plugin context."""
     ctx.register_middleware("llm_request", guarded(lambda e: None)(guard.llm_request))
+    ctx.register_middleware("llm_execution", guard.llm_execution)   # fails closed itself
     ctx.register_middleware(
         "tool_request",
         guarded(lambda e: {"args": {ERROR_MARKER: True}})(guard.tool_request))

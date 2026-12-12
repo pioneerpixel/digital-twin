@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from tests._load import load
-from tests.test_hooks import CFG, FakeCtx, SURE, URL, call, wired
+from tests.test_hooks import CFG, OFF, FakeCtx, SURE, URL, call, wired
 
 tg = load()
 dl, hooks = tg.decision_log, tg.hooks
@@ -187,7 +187,7 @@ class TestFN20NoModelVerdict(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             cfg = Path(d) / "twin.toml"
             cfg.write_text((tg.CONFIG_PATH.parent / "twin.example.toml").read_text())
-            tg.register(ctx, config_path=cfg)
+            tg.register(ctx, config_path=cfg, hermes_config=OFF)
         self.assertFalse(hasattr(ctx, "commands"))
 
 
@@ -218,9 +218,9 @@ class TestDB02Release(unittest.TestCase):
             cfg = Path(d) / "twin.toml"
             text = (tg.CONFIG_PATH.parent / "twin.example.toml").read_text()
             cfg.write_text(text)
-            tg.register(FakeCtx(), config_path=cfg)
+            tg.register(FakeCtx(), config_path=cfg, hermes_config=OFF)
             cfg.write_text(text.replace('policy = "', 'policy = "changed '))
-            tg.register(ctx, config_path=cfg)
+            tg.register(ctx, config_path=cfg, hermes_config=OFF)
         res = ctx.hooks["pre_tool_call"][0](tool_name="web_extract", args={})
         self.assertEqual(res["action"], "block")
         self.assertIn("bump the version", res["message"])
@@ -292,7 +292,7 @@ class TestFN21Verdict(unittest.TestCase):
             cfg = Path(d) / "twin.toml"
             text = (tg.CONFIG_PATH.parent / "twin.example.toml").read_text()
             cfg.write_text(text.replace("verdict_command = false", "verdict_command = true"))
-            tg.register(ctx, config_path=cfg)
+            tg.register(ctx, config_path=cfg, hermes_config=OFF)
             cmd = ctx.commands["verdict"]
             self.assertTrue(cmd("").startswith("usage"))
             self.assertTrue(cmd("abc maybe").startswith("usage"))

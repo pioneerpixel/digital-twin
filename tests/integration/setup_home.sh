@@ -16,6 +16,7 @@ db_path = "twin.db"
 verdict_command = true
 output_hosts = ["docs.example"]
 link_hosts = ["docs.example"]
+redact_names = ["Alex Example"]
 [release]
 version = "0.1.0"
 semconv_commit = "e684020119d3d248cc9c9bebd2c822d7460354de"
@@ -31,14 +32,22 @@ seeds = "links"
 reversible = false
 cost = 0
 reaches = true
+[tools.it_note]
+reversible = true
+cost = 0
+reaches = false
 T
 cat > "$H/config.yaml" <<'T'
 plugins:
   enabled: [twin-guard]
+compression:
+  enabled: false
 T
+# Side tasks that skip middleware stay off (TWIN-TDD-001 R2); twin-guard checks.
+echo "auxiliary:" >> "$H/config.yaml"
+printf '  title_generation:\n    enabled: false\n' >> "$H/config.yaml"
 if [ "$MODEL" != it-model ]; then
-  echo "auxiliary:" >> "$H/config.yaml"
-  for t in vision web_extract compression skills_hub approval mcp title_generation \
+  for t in vision web_extract compression skills_hub approval mcp \
            memory_query_rewrite tts_audio_tags triage_specifier kanban_decomposer \
            profile_describer goal_judge curator monitor background_review \
            moa_reference moa_aggregator; do
