@@ -128,6 +128,10 @@ for name, prompt in SCENARIOS:
         "final": r.get("final_response"), "result_keys": sorted(r)}))
     print(f"[{name}] ran={calls[before:]} calls={len(tool_calls)} err={err}", flush=True)
     if not DRY:
+        blob = f"{err} {r.get('final_response')}".lower()
+        if "429" in blob or "rate limit" in blob:
+            print("rate limited: stopping the run here, no more scenarios", flush=True)
+            break                   # never push past a 429 (Kilo: 200 free requests/hour)
         time.sleep(20)              # low, steady request rate on the free tier
 
 db = HOME / "plugins" / "twin-guard" / "twin.db"
