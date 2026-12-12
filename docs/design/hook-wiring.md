@@ -307,8 +307,9 @@ off, and the install notes say so.
 | A | Removed: `[link removed]` | nothing to click and nothing to read; the principal can't see where the model pointed |
 | B | Defanged: `hxxps://evil[.]example/path` as plain text | the full address stays readable, but it is no longer a link, so it can't be clicked by accident and chat apps don't fetch a preview |
 
-Recommendation: **B** ?. TC-SEC-03 allows either. B keeps the "shown in full" rule and
-still stops the two ways a link carries data out: a click, or a preview fetch.
+Decision: **B** ✓ (principal, 2026-12-12). TC-SEC-03 allows either. B keeps the "shown in
+full" rule and still stops the two ways a link carries data out: a click, or a preview
+fetch.
 
 ### 2.8 Calls through the Tool Search bridge (added 2026-12-12, version 0.4)
 
@@ -363,7 +364,7 @@ requirement ID as in TWIN-TP-001; integration tests IT-1 to IT-5 on the pinned
 install.
 
 ## Implementation History
-- 2026-12-12: sections 2.7 (output filter, O1 open, built with B) and 2.8 (Tool Search bridge) drafted; T1 decided (A) and built. Decision log run end to end under hermes-agent 0.19.0 (TWIN-TCR-002).
+- 2026-12-12: sections 2.7 (output filter; O1 decided B and built) and 2.8 (Tool Search bridge) drafted; T1 decided (A) and built. Decision log run end to end under hermes-agent 0.19.0 (TWIN-TCR-002).
 - 2026-12-11: L2 decided (both, CLI default); decision log writer implemented (`decision_log.py`, migration 0001, `scripts/verdict.py`); 103 unit tests on Python 3.11 to 3.13; not yet run under Hermes.
 - 2026-12-11: section 2.6 (decision log writer) drafted; L1 and L2 open. L1 decided (A).
 - 2026-12-11: drafted. D1 decided: sidecar argument (A). D2 decided: TOML (A).
