@@ -14,12 +14,11 @@ import threading
 import time
 
 MIGRATIONS = pathlib.Path(__file__).resolve().parent / "migrations"
-STATUS = {"ok": "OK", "error": "ERROR", "timeout": "ERROR",
-          "blocked": "UNSET", "cancelled": "UNSET"}
+STATUS_CODES = ("OK", "ERROR", "UNSET")   # OpenTelemetry span status
 VERDICTS = ("right", "wrong")
-# Hermes 0.19.0 runs post_tool_call in worker threads for tools it runs in
-# parallel (agent/tool_executor.py), so one connection is shared across threads
-# and every use of it is serialized by this lock.
+# A harness may close rows from worker threads (Hermes 0.19.0 does, for tools it
+# runs in parallel), so one connection is shared across threads and every use of
+# it is serialized by this lock.
 LOCK = threading.RLock()
 
 
@@ -103,10 +102,12 @@ def open_row(conn, *, trace_id, span_id, conversation_id, agent_id, model,
 
 
 @_locked
-def close_row(conn, *, trace_id, span_id, status, end_time):
+def close_row(conn, *, trace_id, span_id, status_code, end_time):
+    """Close one row. A status code other than OK, ERROR or UNSET is stored as ERROR."""
+    code = status_code if status_code in STATUS_CODES else "ERROR"
     conn.execute("UPDATE decisions SET end_time = ?, status_code = ? "
                  "WHERE trace_id = ? AND span_id = ? AND end_time IS NULL",
-                 (end_time, STATUS.get(status, "ERROR"), trace_id, span_id))
+                 (end_time, code, trace_id, span_id))
 
 
 @_locked

@@ -4,16 +4,20 @@ Layout follows hermes-agent 0.19.0 (hermes_cli/plugins.py): a directory plugin
 holds ``plugin.yaml`` and an ``__init__.py`` with ``register(ctx)``. Hermes
 imports it by path as ``hermes_plugins.<slug>``, so modules here use relative
 imports. Wiring follows TWIN-TDD-001.
+
+This module and ``hooks.py`` are the Hermes adapter (ADR 0006, TWIN-TDD-002):
+only they may import Hermes or read Hermes settings. Every other module is the
+harness-neutral core, checked by tests/test_boundary.py.
 """
 
 import logging
 import pathlib
 
-from . import (addresses, config, decision_log, gate, hooks, label,  # noqa: F401
-               output_filter, redactor, sanitizer, sidecar)
+from . import (addresses, config, decision_log, engine, gate, hooks,  # noqa: F401
+               label, output_filter, redactor, sanitizer, sidecar)
 
-__all__ = ["addresses", "config", "decision_log", "gate", "hooks", "label", "output_filter",
-           "redactor", "sanitizer",
+__all__ = ["addresses", "config", "decision_log", "engine", "gate", "hooks", "label",
+           "output_filter", "redactor", "sanitizer",
            "sidecar", "register", "CONFIG_PATH", "side_tasks_on", "self_learning_on",
            "write_approval_off"]
 
@@ -114,10 +118,7 @@ def register(ctx, config_path=None, hermes_config=None):
             raise config.ConfigError(
                 "Hermes would save memory or skill writes without staging; set to true: "
                 + ", ".join(off))
-        cfg = config.load(path)
-        db = pathlib.Path(cfg["db_path"])
-        conn = decision_log.open_db(db if db.is_absolute() else path.parent / db)
-        decision_log.record_release(conn, cfg["release"])
+        cfg, conn = engine.start(path)
     except Exception as exc:  # noqa: BLE001 (any start-up failure: fail closed)
         log.error("twin-guard: %s", exc)
         ctx.register_hook("pre_tool_call", hooks.config_error_block(str(exc)))
