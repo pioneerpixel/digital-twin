@@ -1,6 +1,6 @@
 # Evaluation: how tightly twin-guard is tied to Hermes Agent
 
-Document ID: TWIN-EVAL-002 · Version: 0.1 · Date: 2026-12-12 · Status: draft
+Document ID: TWIN-EVAL-002 · Version: 0.2 · Date: 2026-12-12 · Status: draft
 Prepared by: {principal.name}
 Against: digital-twin `main` at feb5591 (after PR #8), hermes-agent 0.19.0 (pinned).
 Feeds: ADR 0006 (harness-neutral core, harness adapter).
@@ -105,7 +105,9 @@ are.
 | B | Split inside the plugin: move the logic of `hooks.Guard` into a new harness-neutral module (`engine.py`) with the API in section 5; `hooks.py` and `__init__.py` become the Hermes adapter (C1 to C11 live only there); add the import-boundary test. One plugin directory, no packaging change. | medium (a move of about 200 lines plus test updates; behavior unchanged, all 158 tests must still pass) | the rule from ADR 0006 holds in code and is tested; new harness = new adapter file | one more module; test churn in `test_hooks.py` |
 | C | Separate package: `twin_core` as its own installable package that the Hermes plugin depends on. | large | cleanest boundary; reusable without the plugin directory | packaging, pinning with hashes and install steps for a second harness we don't have; premature |
 
-Recommendation: B, as its own batch after the self-learning gate work lands, so the
+Decided (principal, Dec 12, 2026): B. Design in TWIN-TDD-002.
+
+Recommendation was: B, as its own batch after the self-learning gate work lands, so the
 two threads don't edit `hooks.py` and `__init__.py` at the same time. A is a subset of
 B and could go first if B waits.
 
