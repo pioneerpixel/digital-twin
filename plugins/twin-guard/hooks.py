@@ -9,6 +9,7 @@ extra keyword arguments (ids, telemetry fields).
 import functools
 import json
 import logging
+import threading
 
 from . import addresses, decision_log, gate, label, sanitizer, sidecar
 
@@ -62,12 +63,16 @@ class Guard:
         self.models = {}        # session_id -> model Hermes reported
         self.traces = {}        # turn_id -> trace_id (decision L1: one trace per turn)
         self.open_rows = {}     # tool_call_id -> (trace_id, span_id)
+        self.lock = threading.Lock()
+        self.redact = None      # Hermes's display redaction; looked up when None
 
     def seen_for(self, session_id):
         return self.seen.get(session_id, addresses.empty())
 
     def remember(self, session_id, url, origin):
-        self.seen[session_id] = addresses.add(self.seen_for(session_id), url, origin)
+        # post_tool_call can run in parallel worker threads (Hermes 0.19.0)
+        with self.lock:
+            self.seen[session_id] = addresses.add(self.seen_for(session_id), url, origin)
 
     # llm_request middleware: offer the sidecar on every tool
     def llm_request(self, request=None, **_):
@@ -144,8 +149,27 @@ class Guard:
             return decision, block(f"{tool_name}: " + "; ".join(violations))
         if decision is gate.Decision.ALLOW:
             return decision, None
-        return decision, {"action": "approve",
-                          "message": self._approval_text(tool_name, meta, side, shown)}
+        text = self._approval_text(tool_name, meta, side, shown)
+        if not self._shown_in_full(text):
+            return B, block(f"{tool_name}: the approval request would not be shown in full "
+                            "(Hermes's secret redaction shortens it), so it was not asked")
+        return decision, {"action": "approve", "message": text}
+
+    def _shown_in_full(self, text):
+        """US-01: Hermes 0.19.0 passes approval text through
+        agent.redact.redact_sensitive_text before showing it (tools/approval.py),
+        which can shorten an address. If it would change, or can't be checked,
+        the request is not asked."""
+        redact = self.redact
+        if redact is None:
+            try:
+                from agent.redact import redact_sensitive_text as redact
+            except Exception:  # noqa: BLE001 (not running inside Hermes)
+                return False
+        try:
+            return redact(text) == text
+        except Exception:  # noqa: BLE001
+            return False
 
     def _approval_text(self, tool_name, meta, side, shown):
         why = ("tool metadata unknown" if meta is None

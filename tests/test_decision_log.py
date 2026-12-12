@@ -93,6 +93,27 @@ class TestFN19DecisionRow(unittest.TestCase):
                 self.assertGreaterEqual(r["end_time"], r["start_time"])
                 self.assertEqual(guard.open_rows, {})
 
+    def test_FN_19_rows_close_from_worker_threads(self):
+        """Hermes 0.19.0 runs post_tool_call in worker threads for parallel-safe
+        tools such as web_extract (found in the end-to-end run, TWIN-TCR-002)."""
+        import threading
+        ctx, guard = wired()
+        guard.remember("s1", URL, "principal")
+        for i in range(4):
+            call(ctx, "web_extract", {"urls": [URL], "twin": SURE}, call_id=f"p{i}")
+        page = '{"results": [{"url": "%s", "content": "[x](/n%%d)", "error": null}]}' % URL
+        workers = [threading.Thread(target=ctx.hooks["post_tool_call"][0], kwargs=dict(
+            tool_name="web_extract", result=page % i, session_id="s1", status="ok",
+            tool_call_id=f"p{i}")) for i in range(4)]
+        for w in workers:
+            w.start()
+        for w in workers:
+            w.join()
+        self.assertEqual([r["status_code"] for r in rows(guard.conn)], ["OK"] * 4)
+        for i in range(4):
+            self.assertIsNone(call(ctx, "web_extract", {"urls": [f"https://docs.example/n{i}"],
+                                                        "twin": SURE}, call_id=f"q{i}"))
+
     def test_FN_19_summary_is_sanitized_and_capped(self):
         ctx, guard = wired()
         side = {"confidence": "sure", "stage": "nonsense",
