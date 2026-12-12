@@ -1,4 +1,6 @@
-"""Hermes hook and middleware callbacks for twin-guard (TWIN-TDD-001, 2.2).
+"""The Hermes Agent adapter: hook and middleware callbacks (TWIN-TDD-001 2.2,
+TWIN-TDD-002). Only this module and ``__init__.py`` know Hermes (ADR 0006); the
+rules live in ``engine.py``.
 
 Every callback is wrapped by ``guarded`` so an internal error fails closed:
 Hermes 0.19.0 skips a callback that raises (TWIN-EVAL-001, 4.7), which would
@@ -9,17 +11,15 @@ extra keyword arguments (ids, telemetry fields).
 import functools
 import json
 import logging
-import threading
 
-from . import (addresses, decision_log, gate, label, output_filter, redactor,
-               sanitizer, sidecar)
+from . import decision_log, engine, gate, redactor
+from .engine import NOT_SEEN_HINT, SUMMARY_MAX  # noqa: F401 (kept for callers)
 
 log = logging.getLogger("twin_guard")
 
 ERROR_MARKER = "__twin_guard_error__"
 WITHHELD = "[twin-guard: result withheld after an internal error]"
 REPLY_WITHHELD = "[twin-guard: reply withheld after an output filter error; see the log]"
-SUMMARY_MAX = 300
 
 
 def block(message):
@@ -40,49 +40,65 @@ def guarded(fallback):
     return wrap
 
 
-def _addresses(meta, args):
-    """Yield (ok, value) for each address argument the tool's metadata names."""
-    for name in meta.get("address_args", ()) if meta else ():
-        value = args.get(name)
-        if value is None:
+# Hermes 0.19.0 post_tool_call status words -> span status codes (TWIN-TDD-001 2.6)
+STATUS = {"ok": "OK", "error": "ERROR", "timeout": "ERROR",
+          "blocked": "UNSET", "cancelled": "UNSET"}
+# Hermes Tool Search bridge: tool_call(name, arguments) (TWIN-TDD-001 2.8, T1)
+WRAPPED_TOOLS = frozenset({"tool_call"})
+
+
+def _hermes_search_urls(data):
+    """Result addresses in a Hermes 0.19.0 web_search result."""
+    web = data.get("data", {}).get("web", []) if isinstance(data, dict) else []
+    for item in web if isinstance(web, list) else []:
+        if isinstance(item, dict) and isinstance(item.get("url"), str):
+            yield item["url"]
+
+
+def _hermes_extract_pages(data):
+    """(address, text) for each fetched page in a Hermes 0.19.0 web_extract result."""
+    pages = data.get("results", []) if isinstance(data, dict) else []
+    for page in pages if isinstance(pages, list) else []:
+        if not isinstance(page, dict) or page.get("error"):
             continue
-        values = [value] if isinstance(value, str) else value
-        if not isinstance(values, list):
-            yield False, repr(value)
-            continue
-        for item in values:
-            yield isinstance(item, str), item if isinstance(item, str) else repr(item)
+        yield page.get("url"), page.get("content")
+
+
+def _forward(name):
+    return property(lambda self: getattr(self.engine, name),
+                    lambda self, value: setattr(self.engine, name, value))
 
 
 class Guard:
-    """twin-guard's runtime state: configuration, seen sets, pending sidecars."""
+    """The Hermes adapter (ADR 0006): Hermes's callbacks, keyword arguments and
+    return directives around a harness-neutral ``engine.Engine``."""
+
+    config = _forward("config")
+    conn = _forward("conn")
+    seen = _forward("seen")
+    pending = _forward("pending")
+    models = _forward("models")
+    traces = _forward("traces")
+    open_rows = _forward("open_rows")
+    redactor = _forward("redactor")
 
     def __init__(self, config, conn):
-        self.config = config
-        self.conn = conn        # decision log (sqlite3 connection)
-        self.seen = {}          # session_id -> seen-address mapping
-        self.pending = {}       # tool_call_id -> sidecar dict
-        self.models = {}        # session_id -> model Hermes reported
-        self.traces = {}        # turn_id -> trace_id (decision L1: one trace per turn)
-        self.open_rows = {}     # tool_call_id -> (trace_id, span_id)
-        self.lock = threading.Lock()
+        self.engine = engine.Engine(config, conn, shown_in_full=self._shown_in_full,
+                                    wrapped_tools=WRAPPED_TOOLS)
         self.redact = None      # Hermes's display redaction; looked up when None
-        self.redactor = redactor.Redactor(config["redact_names"]) if config else None
 
     def seen_for(self, session_id):
-        return self.seen.get(session_id, addresses.empty())
+        return self.engine.seen_for(session_id)
 
     def remember(self, session_id, url, origin):
-        # post_tool_call can run in parallel worker threads (Hermes 0.19.0)
-        with self.lock:
-            self.seen[session_id] = addresses.add(self.seen_for(session_id), url, origin)
+        self.engine.remember(session_id, url, origin)
 
     # llm_execution middleware: the redactor around the provider call (SEC-13, R1 A)
     def llm_execution(self, request=None, next_call=None, session_id="", **_):
         """Never raises before calling ``next_call``: Hermes 0.19.0 would then send the
         original request. On a redaction error the stub goes out instead."""
         try:
-            outgoing = self.redactor.redact_request(session_id or "", request)
+            outgoing = self.engine.redact(session_id, request)
         except Exception as exc:  # noqa: BLE001
             log.error("twin-guard redaction failed, request withheld: %r", type(exc).__name__)
             try:
@@ -92,7 +108,7 @@ class Guard:
             return next_call(outgoing)
         response = next_call(outgoing)     # provider errors propagate unchanged
         try:
-            self.redactor.restore_response(session_id or "", response)
+            self.engine.restore(session_id, response)
         except Exception as exc:  # noqa: BLE001
             log.error("twin-guard restore failed; reply keeps placeholders: %r",
                       type(exc).__name__)
@@ -100,96 +116,22 @@ class Guard:
 
     # llm_request middleware: offer the sidecar on every tool
     def llm_request(self, request=None, **_):
-        return {"request": sidecar.add_to_request(request)}
+        return {"request": self.engine.offer_sidecar(request)}
 
     # tool_request middleware: strip the sidecar, keep it for pre_tool_call
     def tool_request(self, tool_name="", args=None, tool_call_id="", **_):
-        clean, side = sidecar.split(args)
-        if side is not None and tool_call_id:
-            self.pending[tool_call_id] = side
-        return {"args": clean}
+        return {"args": self.engine.take_sidecar(tool_call_id, args)}
 
     def pre_tool_call(self, tool_name="", args=None, tool_call_id="",
                       session_id="", turn_id="", **_):
-        side = self.pending.pop(tool_call_id, None) if tool_call_id else None
-        release = self.config["release"]
-        model = self.models.get(session_id)
-        if model != release["model"]:
-            return block(f"model {model!r} is not release {release['version']}'s "
-                         f"model; bump the release before running tools")
-        decision, message = self._decide(tool_name, args, session_id, side)
-        trace_id = self.traces.setdefault(turn_id, decision_log.new_trace_id()) \
-            if turn_id else decision_log.new_trace_id()
-        span_id = decision_log.new_span_id()
-        meta = self.config["tools"].get(tool_name)
-        decision_log.open_row(
-            self.conn, trace_id=trace_id, span_id=span_id,
-            conversation_id=session_id or "", agent_id=self.config["agent_id"],
-            model=model, release=release["version"], meta=meta,
-            side=self._clean_side(side),
-            confidence="sure" if gate.is_sure(side.get("confidence") if side else None)
-            else "not sure",
-            choice=decision.value, start_time=decision_log.now_ns())
-        if tool_call_id:
-            self.open_rows[tool_call_id] = (trace_id, span_id)
-        return message
-
-    @staticmethod
-    def _clean_side(side):
-        if not side:
+        broken = isinstance(args, dict) and ERROR_MARKER in args
+        check = self.engine.check_tool_call(session_id, turn_id, tool_call_id,
+                                            tool_name, args, broken=broken)
+        if check.decision is gate.Decision.ALLOW:
             return None
-        extra = sorted(str(k) for k in side if k not in sidecar.SCHEMA["properties"])
-        if extra:
-            # FN-20: verdicts and anything else unexpected are dropped, not logged as data
-            log.warning("twin-guard dropped sidecar keys: %s", ", ".join(extra)[:200])
-        out = {}
-        if side.get("stage") in sidecar.STAGES:
-            out["stage"] = side["stage"]
-        if isinstance(side.get("summary"), str):
-            out["summary"] = sanitizer.sanitize(side["summary"])[:SUMMARY_MAX]
-        return out
-
-    def _decide(self, tool_name, args, session_id, side):
-        """The rules and the gate: (Decision, Hermes directive or None)."""
-        B = gate.Decision.BLOCK
-        if not isinstance(args, dict):
-            return B, block(f"{tool_name}: arguments are not an object")
-        if ERROR_MARKER in args:
-            return B, block(f"{tool_name}: argument check failed")
-        if sidecar.KEY in args:
-            return B, block(f"{tool_name}: sidecar was not removed")
-        meta = self.config["tools"].get(tool_name)
-        seen = self.seen_for(session_id)
-        violations, shown, unlisted, origins = [], [], [], []
-        for ok, url in _addresses(meta, args):
-            shown.append(url)
-            if not ok or not addresses.is_allowed(seen, url):
-                violations.append(f"address not seen: {url}")
-                continue
-            origins.append(addresses.origin_of(seen, url))
-            if (origins[-1] == "link"
-                    and addresses.host_of(url) not in self.config["link_hosts"]):
-                unlisted.append(url)    # decision K1: a page chose it, host not trusted
-        confidence = side.get("confidence") if side else None
-        if origins and all(o == "principal" for o in origins):
-            confidence = "sure"         # decision C1: the person typed every address
-        decision = gate.resolve(
-            violations, gate.decide(dict(meta) if meta else None, confidence,
-                                    self.config["budget"]))
-        if decision is gate.Decision.ALLOW and unlisted:
-            decision = gate.Decision.ESCALATE
-        if decision is gate.Decision.BLOCK:
-            msg = f"{tool_name}: " + "; ".join(violations)
-            if any(v.startswith("address not seen") for v in violations):
-                msg += NOT_SEEN_HINT
-            return decision, block(msg)
-        if decision is gate.Decision.ALLOW:
-            return decision, None
-        text = self._approval_text(tool_name, meta, side, shown, unlisted)
-        if not self._shown_in_full(text):
-            return B, block(f"{tool_name}: the approval request would not be shown in full "
-                            "(Hermes's secret redaction shortens it), so it was not asked")
-        return decision, {"action": "approve", "message": text}
+        if check.decision is gate.Decision.ESCALATE:
+            return {"action": "approve", "message": check.message}
+        return block(check.message)
 
     def _shown_in_full(self, text):
         """US-01: Hermes 0.19.0 passes approval text through
@@ -207,40 +149,16 @@ class Guard:
         except Exception:  # noqa: BLE001
             return False
 
-    def _approval_text(self, tool_name, meta, side, shown, unlisted=()):
-        why = ("tool metadata unknown" if meta is None
-               else "not low risk: needs to be reversible, free and reach no one"
-               if not gate.is_low_risk(dict(meta), self.config["budget"])
-               else "model is not sure" if not gate.is_sure(
-                   side.get("confidence") if side else None)
-               else "a fetched page linked to a host not in link_hosts")
-        parts = [f"twin-guard: approval needed for {tool_name} ({why})."]
-        if side and isinstance(side.get("summary"), str):
-            summary = sanitizer.sanitize(side["summary"])[:SUMMARY_MAX]
-            parts.append(f"Model's summary (untrusted): {summary}")
-        for url in shown:
-            parts.append(f"Address: {url}")
-            if url in unlisted:
-                parts.append("  (found on a fetched page; host not in link_hosts)")
-        return "\n".join(parts)
-
     # pre_llm_call: addresses in the principal's own message (origin "principal")
     def pre_llm_call(self, session_id="", user_message=None, model=None, **_):
-        if isinstance(model, str) and model:
-            self.models[session_id] = model
-        for url in addresses.find_in_text(sanitizer.sanitize(user_message or "")
-                                          if isinstance(user_message, str) else ""):
-            self.remember(session_id, url, "principal")
+        self.engine.note_user_message(session_id, user_message, model)
         return None
 
-    # post_tool_call: search results and page links (origins "search", "link")
+    # post_tool_call: close the log row; seed from search results and page links
     def post_tool_call(self, tool_name="", result=None, session_id="",
                        status="", tool_call_id="", **_):
-        row = self.open_rows.pop(tool_call_id, None) if tool_call_id else None
-        if row is not None:
-            decision_log.close_row(self.conn, trace_id=row[0], span_id=row[1],
-                                   status=status, end_time=decision_log.now_ns())
-        meta = self.config["tools"].get(tool_name)
+        self.engine.tool_finished(tool_call_id, STATUS.get(status, "ERROR"))
+        meta = self.engine.config["tools"].get(tool_name)
         seeds = meta.get("seeds") if meta else None
         if seeds is None or status != "ok" or not isinstance(result, str):
             return None
@@ -249,38 +167,18 @@ class Guard:
         except ValueError:
             return None
         if seeds == "search":
-            web = data.get("data", {}).get("web", []) if isinstance(data, dict) else []
-            for item in web if isinstance(web, list) else []:
-                if isinstance(item, dict) and isinstance(item.get("url"), str):
-                    self.remember(session_id, sanitizer.sanitize(item["url"]), "search")
+            self.engine.seed_search(session_id, list(_hermes_search_urls(data)))
         elif seeds == "links":
-            pages = data.get("results", []) if isinstance(data, dict) else []
-            for page in pages if isinstance(pages, list) else []:
-                if not isinstance(page, dict) or page.get("error"):
-                    continue
-                url, content = page.get("url"), page.get("content")
-                if not isinstance(url, str) or not isinstance(content, str):
-                    continue
-                for link in addresses.links_in_page(sanitizer.sanitize(url),
-                                                    sanitizer.sanitize(content)):
-                    self.remember(session_id, link, "link")
+            self.engine.seed_pages(session_id, list(_hermes_extract_pages(data)))
         return None
 
     # transform_llm_output: the final reply, through the output filter (SEC-03)
     def transform_llm_output(self, response_text="", **_):
-        out = output_filter.filter_output(response_text, self.config["output_hosts"])
+        out = self.engine.filter_reply(response_text)
         return out or REPLY_WITHHELD    # Hermes keeps the raw reply on an empty string
 
     def transform_tool_result(self, tool_name="", result=None, **_):
-        if not isinstance(result, str):
-            result = "" if result is None else str(result)
-        return label.label(sanitizer.sanitize(sanitizer.decode_json_escapes(result)),
-                           f"tool:{tool_name}")
-
-
-NOT_SEEN_HINT = (". Only addresses the person wrote in full, search results and links "
-                 "on pages already fetched can be opened. Don't guess other addresses; "
-                 "ask the person for the exact address.")
+        return self.engine.clean_tool_result(tool_name, result)
 
 
 def verdict_command(conn):

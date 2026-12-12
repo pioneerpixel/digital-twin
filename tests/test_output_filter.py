@@ -134,13 +134,24 @@ class TestT1ToolSearchBridge(unittest.TestCase):
     ]}
 
     def test_T1_sidecar_offered_inside_tool_call_arguments(self):
-        out = sidecar.add_to_request(self.REQUEST)
+        out = sidecar.add_to_request(self.REQUEST, wrapped={"tool_call"})
         call_props = out["tools"][0]["function"]["parameters"]["properties"]
         self.assertNotIn("twin", call_props)
         self.assertIn("twin", call_props["arguments"]["properties"])
         self.assertIn("twin", out["tools"][1]["function"]["parameters"]["properties"])
         self.assertNotIn("properties", self.REQUEST["tools"][0]["function"]["parameters"]
                          ["properties"]["arguments"])
+
+    def test_T1_hermes_adapter_wraps_the_bridge(self):
+        ctx, _ = wired()
+        out = ctx.middleware["llm_request"][0](request=self.REQUEST)["request"]
+        call_props = out["tools"][0]["function"]["parameters"]["properties"]
+        self.assertNotIn("twin", call_props)
+        self.assertIn("twin", call_props["arguments"]["properties"])
+
+    def test_T1_core_default_wraps_nothing(self):
+        out = sidecar.add_to_request(self.REQUEST)
+        self.assertIn("twin", out["tools"][0]["function"]["parameters"]["properties"])
 
     def test_T1_unwrapped_call_with_sidecar_inside_is_allowed(self):
         """What Hermes passes on after unwrapping tool_call: the inner arguments."""

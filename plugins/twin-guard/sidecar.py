@@ -11,7 +11,6 @@ import copy
 
 KEY = "twin"
 STAGES = ("docs", "design", "prototype", "other")
-BRIDGE_CALL = "tool_call"   # Hermes Tool Search bridge
 
 SCHEMA = {
     "type": "object",
@@ -28,8 +27,8 @@ SCHEMA = {
 
 
 def _schema_of(tool):
-    """The parameter schema inside one tool entry, in any of the request shapes
-    Hermes sends (chat completions, responses, messages). None if not found."""
+    """The parameter schema inside one tool entry, in any of the common provider
+    request shapes (chat completions, responses, messages). None if not found."""
     if not isinstance(tool, dict):
         return None
     fn = tool.get("function")
@@ -41,8 +40,10 @@ def _schema_of(tool):
     return None
 
 
-def add_to_request(request):
-    """Return a copy of ``request`` with the sidecar in every tool schema."""
+def add_to_request(request, wrapped=()):
+    """Return a copy of ``request`` with the sidecar in every tool schema.
+    ``wrapped``: names of tools that carry another tool's arguments in an
+    ``arguments`` object; their sidecar goes inside it (TWIN-TDD-002)."""
     if not isinstance(request, dict) or not isinstance(request.get("tools"), list):
         return request
     new = copy.deepcopy(request)
@@ -53,10 +54,9 @@ def add_to_request(request):
         props = schema.setdefault("properties", {})
         if not isinstance(props, dict):
             continue
-        if _name_of(tool) == BRIDGE_CALL and isinstance(props.get("arguments"), dict):
-            # Hermes 0.19.0 unwraps tool_call(name, arguments) to the underlying
-            # tool keeping only ``arguments`` (tools/tool_search.py), so the
-            # sidecar goes inside it (TWIN-TDD-001 2.8, decision T1).
+        if _name_of(tool) in wrapped and isinstance(props.get("arguments"), dict):
+            # The harness unwraps such a call to the underlying tool keeping only
+            # ``arguments`` (for Hermes: TWIN-TDD-001 2.8, decision T1).
             inner = props["arguments"].setdefault("properties", {})
             if isinstance(inner, dict):
                 inner[KEY] = copy.deepcopy(SCHEMA)
