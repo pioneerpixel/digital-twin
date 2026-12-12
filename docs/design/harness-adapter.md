@@ -1,6 +1,6 @@
 # Technical Design Document: twin-guard engine and Hermes adapter
 
-Document ID: TWIN-TDD-002 · Version: 0.1 · Date: 2026-12-12 · Status: draft
+Document ID: TWIN-TDD-002 · Version: 0.2 · Date: 2026-12-12 · Status: implemented
 Author: {principal.name} · Reviewers: {principal.name}
 Template: templates/design-proposal.md (house template; KEP crosswalk)
 
@@ -106,7 +106,7 @@ and delegates:
 - Keeps `guarded`, `wire`, `verdict_command` and the `config_error_*` callbacks.
 The test-facing names (`hooks.Guard`, `Guard.redact`, `hooks.wire`, `hooks.block`,
 `ERROR_MARKER`, `WITHHELD`, `REPLY_WITHHELD`) stay, so `tests/test_hooks.py` runs
-unchanged. ?
+unchanged (confirmed in TWIN-TCR-006).
 
 **__init__.py (adapter).** `register(ctx)` keeps the Hermes start-up checks
 (`side_tasks_on`, and `self_learning_on` from the self-learning batch), calls
@@ -180,6 +180,9 @@ completion report.
 
 ## Implementation History
 - 2026-12-12: draft 0.1 (option B chosen by the principal).
+- 2026-12-12: 0.2 implemented. 189 unit tests; `test_hooks.py` unchanged; integration
+  outputs match `main` under hermes-agent 0.19.0 (TWIN-TCR-006). The Hermes word map is
+  `hooks.STATUS`; the bridge name is `hooks.WRAPPED_TOOLS`.
 
 ## References
 ADR 0001, ADR 0006; TWIN-EVAL-002; TWIN-TDD-001 (2.2, 2.6, 2.8, 2.10); TWIN-TCR-002.
