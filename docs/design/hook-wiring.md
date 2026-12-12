@@ -1,6 +1,6 @@
 # Technical Design Document: twin-guard hook wiring
 
-Document ID: TWIN-TDD-001 · Version: 0.5 · Date: 2026-12-12 · Status: draft
+Document ID: TWIN-TDD-001 · Version: 0.6 · Date: 2026-12-12 · Status: draft
 Author: {principal.name} · Reviewers: {principal.name}
 Template: templates/design-proposal.md (house template; KEP crosswalk)
 
@@ -357,6 +357,75 @@ Decision: **A** ✓ (principal, 2026-12-12). The plugin part: `llm_request` offe
 sidecar inside `tool_call`'s `arguments` schema instead of beside it, and
 `twin.example.toml` lists `tool_search` and `tool_describe` as reversible, free and
 reaching no one. Checked under Hermes in TWIN-TCR-002.
+
+### 2.9 Confidence on first reads (added 2026-12-12, version 0.6)
+
+TWIN-TCR-003 (finding 3): Nemotron 3.5 Super VL said "not sure" on 4 of 5 first reads
+of an address the principal typed, giving "I don't know whether the page exists" as its
+reason. A one-paragraph system prompt explaining "sure" did not change this. Each read
+then waited for approval, which would stall unattended work (OCD 6.6).
+
+#### C1. What to do about it
+
+| | Option | Effect |
+|---|---|---|
+| A | Gate rule: a low-risk call whose every address has origin "principal" runs even when the model is not sure; the model's confidence is still logged | deterministic; pages can't use it, since link-origin addresses don't qualify |
+| B | Reword the sidecar description only | no code rule; run 2 suggests little effect |
+| C | Both | A, plus wording that may help with links on pages |
+
+Decision: **A** ✓ (principal, 2026-12-12).
+
+### 2.10 Redactor (added 2026-12-12, version 0.6)
+
+TWIN-SR-SEC-13: before anything goes to a route that is not approved as private,
+replace known identifiers with placeholders, and restore them afterwards. The free route
+may log prompts (ADR 0002).
+
+**What is replaced.** Names from `redact_names` in `twin.toml` (whole words, any case),
+email addresses, phone numbers (7 or more digits in common layouts), and account and key
+formats: payment card numbers that pass the Luhn check, IBANs, and common API key
+prefixes (`sk-`, `ghp_`, `github_pat_`, `AKIA`, `xox?-`). Each distinct value gets a
+placeholder like `[[EMAIL_1]]` that stays the same for the whole session, so the model
+can refer to "the same person" across turns. The table lives in memory only and is
+never logged.
+
+**Where it runs (from the 0.19.0 source).** Hermes offers two places on the main
+conversation loop (`agent/conversation_loop.py`, `hermes_cli/middleware.py`):
+- `llm_request` middleware gets a copy of the request and may return a replacement.
+  If the callback raises, or Hermes's own wrapper fails, the original request is sent.
+  That is fail open.
+- `llm_execution` middleware wraps the provider call itself. The callback gets the
+  request and `next_call`, and decides what is sent. A callback that raises without
+  calling `next_call` is skipped, and the original request is sent (fail open again).
+  But a callback that catches its own errors can always choose what to send, and it
+  also sees the response.
+
+Hermes's side tasks ("auxiliary": context compression, session titles, vision, and
+others) call the provider through `agent/auxiliary_client.py` and pass through **no**
+middleware. Only compression and title generation run in the twin's setup.
+Compression is on by default (`compression.enabled`) and sends the conversation
+itself. Titles send the first exchange. Background review (memory and skill nudges) and
+the curator start a second `AIAgent`, so their calls do pass through middleware and get
+redacted. They write memory and skills on their own, though, which is a separate
+question for the twin's Hermes config.
+
+#### R1. Where the redactor hooks in
+
+| | Option | Effect |
+|---|---|---|
+| A | `llm_execution`: redact the request, call the provider, restore the response (text and tool-call arguments). On any internal error, send a stub request ("request withheld") instead of the real one | fail closed; history and tools hold real values; one place does both directions |
+| B | `llm_request` to redact, then restore in `tool_request` and `transform_llm_output` | three places to keep in step; an error sends the raw request |
+
+Decision: **A** ✓ (principal, 2026-12-12).
+
+#### R2. Side tasks that skip middleware
+
+| | Option | Effect |
+|---|---|---|
+| A | The twin's Hermes config turns compression and title generation off, and twin-guard refuses to start if either is on | nothing leaves unredacted; long sessions are limited by the model's context window (1M tokens here), and sessions have no auto title |
+| B | Leave them on and document the gap | convenience; compressed history and titles go out raw |
+
+Decision: ? (A recommended).
 
 ## 3. Further Considerations
 
