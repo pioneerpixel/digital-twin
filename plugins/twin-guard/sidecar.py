@@ -11,6 +11,7 @@ import copy
 
 KEY = "twin"
 STAGES = ("docs", "design", "prototype", "other")
+BRIDGE_CALL = "tool_call"   # Hermes Tool Search bridge
 
 SCHEMA = {
     "type": "object",
@@ -50,9 +51,24 @@ def add_to_request(request):
         if schema is None:
             continue
         props = schema.setdefault("properties", {})
-        if isinstance(props, dict):
-            props[KEY] = copy.deepcopy(SCHEMA)
+        if not isinstance(props, dict):
+            continue
+        if _name_of(tool) == BRIDGE_CALL and isinstance(props.get("arguments"), dict):
+            # Hermes 0.19.0 unwraps tool_call(name, arguments) to the underlying
+            # tool keeping only ``arguments`` (tools/tool_search.py), so the
+            # sidecar goes inside it (TWIN-TDD-001 2.8, decision T1).
+            inner = props["arguments"].setdefault("properties", {})
+            if isinstance(inner, dict):
+                inner[KEY] = copy.deepcopy(SCHEMA)
+            continue
+        props[KEY] = copy.deepcopy(SCHEMA)
     return new
+
+
+def _name_of(tool):
+    fn = tool.get("function") if isinstance(tool, dict) else None
+    name = fn.get("name") if isinstance(fn, dict) else tool.get("name")
+    return name if isinstance(name, str) else None
 
 
 def split(args):

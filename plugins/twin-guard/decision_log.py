@@ -6,15 +6,29 @@ The plugin calls ``open_db``, ``record_release``, ``open_row`` and
 calls it.
 """
 
+import functools
 import pathlib
 import secrets
 import sqlite3
+import threading
 import time
 
 MIGRATIONS = pathlib.Path(__file__).resolve().parent / "migrations"
 STATUS = {"ok": "OK", "error": "ERROR", "timeout": "ERROR",
           "blocked": "UNSET", "cancelled": "UNSET"}
 VERDICTS = ("right", "wrong")
+# Hermes 0.19.0 runs post_tool_call in worker threads for tools it runs in
+# parallel (agent/tool_executor.py), so one connection is shared across threads
+# and every use of it is serialized by this lock.
+LOCK = threading.RLock()
+
+
+def _locked(fn):
+    @functools.wraps(fn)
+    def inner(*args, **kwargs):
+        with LOCK:
+            return fn(*args, **kwargs)
+    return inner
 
 
 def now_ns():
@@ -31,7 +45,7 @@ def new_span_id():
 
 def open_db(path):
     """Open ``path`` and apply any migrations it has not had yet."""
-    conn = sqlite3.connect(str(path), isolation_level=None)
+    conn = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
     conn.execute("PRAGMA foreign_keys = ON")
     current = conn.execute("PRAGMA user_version").fetchone()[0]
     for file in sorted(MIGRATIONS.glob("[0-9][0-9][0-9][0-9]_*.sql")):
@@ -43,6 +57,7 @@ def open_db(path):
     return conn
 
 
+@_locked
 def record_release(conn, release):
     """Insert the release row unless it exists; an existing row must match."""
     row = conn.execute("SELECT semconv_commit, model, policy FROM twin_versions "
@@ -66,6 +81,7 @@ def _cost(value):
     return float(value)
 
 
+@_locked
 def open_row(conn, *, trace_id, span_id, conversation_id, agent_id, model,
              release, meta, side, confidence, choice, start_time):
     """Insert one decision row (FN-19). Fails loudly; the caller blocks."""
@@ -86,12 +102,14 @@ def open_row(conn, *, trace_id, span_id, conversation_id, agent_id, model,
          _flag(meta.get("reaches")), confidence, choice))
 
 
+@_locked
 def close_row(conn, *, trace_id, span_id, status, end_time):
     conn.execute("UPDATE decisions SET end_time = ?, status_code = ? "
                  "WHERE trace_id = ? AND span_id = ? AND end_time IS NULL",
                  (end_time, STATUS.get(status, "ERROR"), trace_id, span_id))
 
 
+@_locked
 def record_verdict(conn, span_id, verdict, when=None):
     """Principal only (FN-21). Returns the number of rows updated (0 or 1)."""
     if verdict not in VERDICTS:

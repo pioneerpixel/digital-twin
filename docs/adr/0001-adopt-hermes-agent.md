@@ -43,6 +43,10 @@ twin-guard's own error handling fails closed when a hook raises.
 Open points (follow-ups, not conditions): IT-4 (`transform_llm_output`) once the output
 filter uses it; what a person sees in a real approval prompt (US-01); calls through the
 Tool Search bridge arrive without the sidecar and always escalate.
+Amended Dec 12, 2026 (TWIN-TCR-002): the three open points are closed. The config also
+sets `tools.tool_search.enabled: off` (decision T1, TWIN-TDD-001 2.8) and keeps
+streaming off (`streaming.enabled: false`, `display.streaming: false`), because
+`transform_llm_output` sees only the final reply. YOLO mode stays off.
 
 ## Consequences
 - Positive: no harness to build; the twin's own code is one plugin, small enough to

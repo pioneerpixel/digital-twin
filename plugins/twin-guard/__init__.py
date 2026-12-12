@@ -10,9 +10,10 @@ import logging
 import pathlib
 
 from . import (addresses, config, decision_log, gate, hooks, label,  # noqa: F401
-               sanitizer, sidecar)
+               output_filter, sanitizer, sidecar)
 
-__all__ = ["addresses", "config", "decision_log", "gate", "hooks", "label", "sanitizer",
+__all__ = ["addresses", "config", "decision_log", "gate", "hooks", "label", "output_filter",
+           "sanitizer",
            "sidecar", "register", "CONFIG_PATH"]
 
 CONFIG_PATH = pathlib.Path(__file__).resolve().parent / "twin.toml"
@@ -30,6 +31,7 @@ def register(ctx, config_path=None):
     except Exception as exc:  # noqa: BLE001 (any start-up failure: fail closed)
         log.error("twin-guard: %s", exc)
         ctx.register_hook("pre_tool_call", hooks.config_error_block(str(exc)))
+        ctx.register_hook("transform_llm_output", hooks.config_error_reply(str(exc)))
         return None
     hooks.wire(ctx, hooks.Guard(cfg, conn))
     if cfg["verdict_command"]:

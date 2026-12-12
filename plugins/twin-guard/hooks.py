@@ -9,13 +9,15 @@ extra keyword arguments (ids, telemetry fields).
 import functools
 import json
 import logging
+import threading
 
-from . import addresses, decision_log, gate, label, sanitizer, sidecar
+from . import addresses, decision_log, gate, label, output_filter, sanitizer, sidecar
 
 log = logging.getLogger("twin_guard")
 
 ERROR_MARKER = "__twin_guard_error__"
 WITHHELD = "[twin-guard: result withheld after an internal error]"
+REPLY_WITHHELD = "[twin-guard: reply withheld after an output filter error; see the log]"
 SUMMARY_MAX = 300
 
 
@@ -62,12 +64,16 @@ class Guard:
         self.models = {}        # session_id -> model Hermes reported
         self.traces = {}        # turn_id -> trace_id (decision L1: one trace per turn)
         self.open_rows = {}     # tool_call_id -> (trace_id, span_id)
+        self.lock = threading.Lock()
+        self.redact = None      # Hermes's display redaction; looked up when None
 
     def seen_for(self, session_id):
         return self.seen.get(session_id, addresses.empty())
 
     def remember(self, session_id, url, origin):
-        self.seen[session_id] = addresses.add(self.seen_for(session_id), url, origin)
+        # post_tool_call can run in parallel worker threads (Hermes 0.19.0)
+        with self.lock:
+            self.seen[session_id] = addresses.add(self.seen_for(session_id), url, origin)
 
     # llm_request middleware: offer the sidecar on every tool
     def llm_request(self, request=None, **_):
@@ -144,8 +150,27 @@ class Guard:
             return decision, block(f"{tool_name}: " + "; ".join(violations))
         if decision is gate.Decision.ALLOW:
             return decision, None
-        return decision, {"action": "approve",
-                          "message": self._approval_text(tool_name, meta, side, shown)}
+        text = self._approval_text(tool_name, meta, side, shown)
+        if not self._shown_in_full(text):
+            return B, block(f"{tool_name}: the approval request would not be shown in full "
+                            "(Hermes's secret redaction shortens it), so it was not asked")
+        return decision, {"action": "approve", "message": text}
+
+    def _shown_in_full(self, text):
+        """US-01: Hermes 0.19.0 passes approval text through
+        agent.redact.redact_sensitive_text before showing it (tools/approval.py),
+        which can shorten an address. If it would change, or can't be checked,
+        the request is not asked."""
+        redact = self.redact
+        if redact is None:
+            try:
+                from agent.redact import redact_sensitive_text as redact
+            except Exception:  # noqa: BLE001 (not running inside Hermes)
+                return False
+        try:
+            return redact(text) == text
+        except Exception:  # noqa: BLE001
+            return False
 
     def _approval_text(self, tool_name, meta, side, shown):
         why = ("tool metadata unknown" if meta is None
@@ -202,6 +227,11 @@ class Guard:
                     self.remember(session_id, link, "link")
         return None
 
+    # transform_llm_output: the final reply, through the output filter (SEC-03)
+    def transform_llm_output(self, response_text="", **_):
+        out = output_filter.filter_output(response_text, self.config["output_hosts"])
+        return out or REPLY_WITHHELD    # Hermes keeps the raw reply on an empty string
+
     def transform_tool_result(self, tool_name="", result=None, **_):
         if not isinstance(result, str):
             result = "" if result is None else str(result)
@@ -230,6 +260,13 @@ def config_error_block(message):
     return pre_tool_call
 
 
+def config_error_reply(message):
+    """transform_llm_output used when configuration failed: no unfiltered reply."""
+    def transform_llm_output(**_):
+        return f"[twin-guard: reply withheld, configuration error: {message}]"
+    return transform_llm_output
+
+
 def wire(ctx, guard):
     """Register the guarded callbacks on a Hermes plugin context."""
     ctx.register_middleware("llm_request", guarded(lambda e: None)(guard.llm_request))
@@ -244,3 +281,6 @@ def wire(ctx, guard):
     ctx.register_hook(
         "transform_tool_result",
         guarded(lambda e: WITHHELD)(guard.transform_tool_result))
+    ctx.register_hook(
+        "transform_llm_output",
+        guarded(lambda e: REPLY_WITHHELD)(guard.transform_llm_output))

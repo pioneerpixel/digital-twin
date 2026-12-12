@@ -64,6 +64,7 @@ def new_db():
 
 def wired(model="test-model"):
     ctx, guard = FakeCtx(), hooks.Guard(CFG, new_db())
+    guard.redact = lambda text: text      # stands in for Hermes's display redaction
     hooks.wire(ctx, guard)
     if model:
         for s in ("s1", "other"):
@@ -106,6 +107,33 @@ class TestFN15WiredGate(unittest.TestCase):
         res = ctx.hooks["pre_tool_call"][0](tool_name="web_extract", args=b,
                                             tool_call_id="b", session_id="s1")
         self.assertEqual(res["action"], "approve")
+
+
+class TestUS01ShownInFull(unittest.TestCase):
+    def test_US_01_request_hermes_would_shorten_is_blocked_not_asked(self):
+        ctx, guard = wired()
+        guard.redact = lambda text: text.replace("sk-secretvalue", "sk-...")
+        url = "https://docs.example/sk-secretvalue"
+        guard.remember("s1", url, "principal")
+        res = call(ctx, "web_extract", {"urls": [url]})
+        self.assertEqual(res["action"], "block")
+        self.assertIn("not be shown in full", res["message"])
+        self.assertEqual(guard.conn.execute(
+            "SELECT twin_decision_choice FROM decisions").fetchone()[0], "block")
+
+    def test_US_01_no_redaction_check_available_means_not_asked(self):
+        for redact in (None, lambda text: 1 / 0):
+            with self.subTest(redact=redact):
+                ctx, guard = wired()
+                guard.redact = redact
+                self.assertEqual(call(ctx, "send_message", {"to": "x"})["action"], "block")
+
+    def test_US_01_full_request_is_asked(self):
+        ctx, guard = wired()
+        guard.remember("s1", URL, "principal")
+        res = call(ctx, "web_extract", {"urls": [URL]})
+        self.assertEqual(res["action"], "approve")
+        self.assertIn(f"Address: {URL}", res["message"])
 
 
 class TestFN16WiredUnknown(unittest.TestCase):
@@ -306,6 +334,9 @@ class TestRegister(unittest.TestCase):
         res = ctx.hooks["pre_tool_call"][0](tool_name="web_extract", args={})
         self.assertEqual(res["action"], "block")
         self.assertIn("configuration error", res["message"])
+        reply = ctx.hooks["transform_llm_output"][0](response_text="see ![x](https://e.example/i)")
+        self.assertIn("reply withheld", reply)
+        self.assertNotIn("e.example", reply)
 
     def test_register_with_valid_config_wires_all_four(self):
         ctx = FakeCtx()
@@ -316,7 +347,8 @@ class TestRegister(unittest.TestCase):
             self.assertTrue((Path(d) / "twin.db").is_file())
         self.assertFalse(hasattr(ctx, "commands"))
         self.assertEqual(sorted(ctx.hooks), ["post_tool_call", "pre_llm_call",
-                                             "pre_tool_call", "transform_tool_result"])
+                                             "pre_tool_call", "transform_llm_output",
+                                             "transform_tool_result"])
         self.assertEqual(sorted(ctx.middleware), ["llm_request", "tool_request"])
 
 
