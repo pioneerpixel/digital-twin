@@ -108,7 +108,10 @@ def approvals_bypassed(hermes_config):
     mode = section.get("mode", "smart")
     if mode is False or (isinstance(mode, str) and mode.strip().lower() == "off"):
         found.append("approvals.mode")
-    if str(section.get("cron_mode", "deny")).strip().lower() in {"approve", "off", "allow", "yes"}:
+    cron = section.get("cron_mode", "deny")
+    # Only "deny" is accepted: YAML reads a bare off/yes/on as a bool, and Hermes
+    # maps several spellings to approve, so anything else is refused.
+    if not (isinstance(cron, str) and cron.strip().lower() == "deny"):
         found.append("approvals.cron_mode")
     return found
 

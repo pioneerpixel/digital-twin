@@ -557,28 +557,30 @@ A pre-deployment review found five gaps; each fix fails closed and has tests in
   tool_name`), so one "always" approved every later call of that tool. (TWIN-TCR-002
   section 8 read the hash-of-message default in `request_tool_approval`, which this
   caller never reaches.) twin-guard now sends `rule_key =
-  twin-guard:<tool>:<sha256 of the request>`, so an answer covers only that exact call.
+  twin-guard:<tool>:<sha256 of the tool and its canonical arguments>`, so an answer covers
+  only that exact call; the model's summary is left out, so rewording it makes no new entry.
 - **H2. More start-up refusals, blocked tools and YOLO.** Names read from the
   hermes-agent 0.19.0 wheel (sha256 as in ADR 0001). twin-guard refuses to start
   while `streaming.enabled` or `display.streaming` is on (a scalar `streaming: true`
   included; the master switch gates the per-platform flags), while
   `memory.user_profile_enabled` is not explicitly false (DC-02; default true), or
   while `approvals.mode` is off (YAML reads a bare `off` as false) or
-  `approvals.cron_mode` approves (cron sessions would answer escalations without a
-  person). `approvals.mode: smart`, the default, is fine: the plugin-escalation path
+  `approvals.cron_mode` is anything but `deny` (cron sessions would answer escalations
+  without a person; a bare `off` or `yes` is a YAML bool). `approvals.mode: smart`, the default, is fine: the plugin-escalation path
   never consults it. An escalation is blocked whenever
   `tools.approval.is_approval_bypass_active()` is true (`--yolo`/`HERMES_YOLO_MODE`,
   the session `/yolo` toggle, mode off); inside Hermes, an answer that can't be read
   counts as on. The tools ADR 0001 switches off are blocked by name in the adapter
   (`hooks.BLOCKED_TOOLS`), not escalated, whatever Hermes's toolsets say: `terminal`,
   `process`, `read_terminal`, `close_terminal`, `execute_code`, `delegate_task`,
-  `cronjob`, `computer_use`, every `browser_*` tool, and the file tools `read_file`,
+  `cronjob`, `computer_use`, every `browser_*` tool (by prefix), and the file tools `read_file`,
   `write_file`, `patch` and `search_files` until the path rule (IF-09) exists.
 - **H1. Preflight.** Hermes 0.19.0 logs a plugin that fails to import or register as
   a warning and runs on without it (`_load_plugin`). `scripts/preflight.py`, run
   with Hermes's Python as the twin's user before Hermes starts (systemd
   `ExecStartPre`), loads plugins the same way and exits non-zero unless twin-guard
-  is enabled, loaded without error and fully wired (not in its fail-closed wiring).
+  is enabled, loaded without error, fully wired (not in its fail-closed wiring) and
+  the only plugin by that name.
 - **H3. The guarded process can't rewrite the guard.** Loaded by Hermes, twin-guard
   refuses to start as root, with `db_path` inside the plugin directory, with no
   `config.yaml` at `$HERMES_HOME` (or `~/.hermes`), or when the twin's user could

@@ -32,6 +32,8 @@ def problems(manager):
              if getattr(getattr(p, "manifest", None), "name", None) == NAME]
     if not found:
         return [f"{NAME} is not loaded: is it in plugins.enabled and in the plugins directory?"]
+    if len(found) > 1:
+        return [f"{len(found)} plugins are named {NAME}; keep exactly one"]
     plugin = found[0]
     out = []
     if getattr(plugin, "error", None):

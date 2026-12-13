@@ -76,6 +76,7 @@ BLOCKED_TOOLS = frozenset({
     "browser_vision", "browser_console", "browser_cdp", "browser_dialog",
     "read_file", "write_file", "patch", "search_files",
 })
+BLOCKED_PREFIXES = ("browser_",)    # any browser tool, listed above or not
 
 
 def hermes_yolo_on():
@@ -95,14 +96,15 @@ def hermes_yolo_on():
         return True
 
 
-def rule_key(tool_name, message):
+def rule_key(tool_name, args):
     """The ``rule_key`` for an approval (review C1). Hermes 0.19.0 stores
     "session" and "always" answers under it, and without one uses the bare tool
     name (hermes_cli/plugins.py, resolve_pre_tool_block), so one "always" would
-    approve every later call of that tool. A hash of the full request (which
-    carries the arguments) limits an answer to this exact call."""
-    digest = hashlib.sha256(message.encode("utf-8")).hexdigest()[:32]
-    return f"twin-guard:{tool_name}:{digest}"
+    approve every later call of that tool. A hash of the tool and its canonical
+    arguments (addresses included) limits an answer to this exact call; the
+    model's summary is left out, so rewording it doesn't make a new entry."""
+    digest = hashlib.sha256(f"{tool_name}\n{engine.shown_args(args)}".encode("utf-8"))
+    return f"twin-guard:{tool_name}:{digest.hexdigest()[:32]}"
 
 
 def _forward(name):
@@ -125,7 +127,8 @@ class Guard:
 
     def __init__(self, config, conn):
         self.engine = engine.Engine(config, conn, shown_in_full=self._shown_in_full,
-                                    wrapped_tools=WRAPPED_TOOLS, blocked_tools=BLOCKED_TOOLS)
+                                    wrapped_tools=WRAPPED_TOOLS, blocked_tools=BLOCKED_TOOLS,
+                                    blocked_prefixes=BLOCKED_PREFIXES)
         self.redact = None      # Hermes's display redaction; looked up when None
         self.yolo_on = hermes_yolo_on
 
@@ -177,7 +180,7 @@ class Guard:
                 return block(f"{tool_name}: approval needed, but Hermes YOLO mode is on, "
                              "so it would not be asked; blocked")
             return {"action": "approve", "message": check.message,
-                    "rule_key": rule_key(tool_name, check.message)}
+                    "rule_key": rule_key(tool_name, args)}
         return block(check.message)
 
     def _shown_in_full(self, text):

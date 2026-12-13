@@ -22,7 +22,7 @@ TOML = ('agent_id = "t"\ndb_path = "%s"\n[release]\nversion = "1"\n'
 
 class TestC1ApprovalShowsArguments(unittest.TestCase):
     def test_arguments_in_full(self):
-        check = make().check_tool_call("s1", "t1", "c1", "write_file",
+        check = make().check_tool_call("s1", "t1", "c1", "save_note",
                                        {"path": "notes/a.md", "content": "hello"})
         self.assertIs(check.decision, D.ESCALATE)
         self.assertIn('Arguments: {"content": "hello", "path": "notes/a.md"}', check.message)
@@ -30,13 +30,13 @@ class TestC1ApprovalShowsArguments(unittest.TestCase):
     def test_different_calls_never_share_a_request(self):
         # Hermes keys "always" on tool name + hash of this text: it must differ per call.
         e = make()
-        a = e.check_tool_call("s1", "t1", "c1", "write_file", {"path": "notes/a.md"})
-        b = e.check_tool_call("s1", "t1", "c2", "write_file",
+        a = e.check_tool_call("s1", "t1", "c1", "save_note", {"path": "notes/a.md"})
+        b = e.check_tool_call("s1", "t1", "c2", "save_note",
                               {"path": "plugins/twin-guard/twin.toml"})
         self.assertNotEqual(a.message, b.message)
 
     def test_invisible_characters_shown_as_escapes(self):
-        check = make().check_tool_call("s1", "t1", "c1", "write_file",
+        check = make().check_tool_call("s1", "t1", "c1", "save_note",
                                        {"path": "notes/a​.md x\U000e0041"})
         self.assertIn("a\\u200b.md\\u00a0x\\U000e0041", check.message)
         self.assertNotIn("​", check.message)
@@ -50,7 +50,7 @@ class TestC1ApprovalShowsArguments(unittest.TestCase):
         self.assertEqual(engine.shown_args({"q": "Bücher"}), '{"q": "Bücher"}')
 
     def test_too_long_to_show_is_blocked(self):
-        check = make().check_tool_call("s1", "t1", "c1", "write_file",
+        check = make().check_tool_call("s1", "t1", "c1", "save_note",
                                        {"content": "x" * engine.ARGS_MAX})
         self.assertIs(check.decision, D.BLOCK)
         self.assertIn("too long to show in full", check.message)
@@ -74,6 +74,10 @@ class TestC1RuleKey(unittest.TestCase):
         self.assertNotEqual(a["rule_key"], b["rule_key"])
         self.assertEqual(a["rule_key"], again["rule_key"])     # same call, same answer
         self.assertNotEqual(a["rule_key"], "send_message")    # never Hermes's bare default
+        reworded = call(ctx, "send_message", {"to": "x", "twin": dict(SURE, summary="other")},
+                        call_id="c4")
+        self.assertNotEqual(reworded["message"], a["message"])
+        self.assertEqual(reworded["rule_key"], a["rule_key"])  # summary is not part of the key
 
 
 class TestH2BlockedTools(unittest.TestCase):
@@ -85,6 +89,21 @@ class TestH2BlockedTools(unittest.TestCase):
                 res = call(ctx, tool, {"x": 1, "twin": SURE})
                 self.assertEqual(res["action"], "block")
                 self.assertIn("switched off", res["message"])
+
+    def test_any_browser_tool_blocked(self):
+        ctx, _ = wired()
+        res = call(ctx, "browser_hover", {"x": 1, "twin": SURE})
+        self.assertEqual(res["action"], "block")
+
+    def test_engine_blocks_by_name_and_prefix(self):
+        e = engine.Engine(CFG, new_db(), shown_in_full=lambda t: True,
+                          blocked_tools={"terminal"}, blocked_prefixes=("browser_",))
+        e.note_user_message("s1", "", model="test-model")
+        for tool in ("terminal", "browser_new"):
+            with self.subTest(tool=tool):
+                self.assertIs(e.check_tool_call("s1", "t1", tool, tool, {}).decision, D.BLOCK)
+        self.assertIs(e.check_tool_call("s1", "t1", "c9", "save_note", {}).decision,
+                      D.ESCALATE)
 
     def test_web_and_memory_tools_not_blocked(self):
         for tool in ("web_search", "web_extract", "memory", "skill_manage", "skill_view"):
@@ -124,6 +143,9 @@ class TestH1Preflight(unittest.TestCase):
             hooks_registered=["pre_tool_call", "transform_llm_output"],
             middleware_registered=["llm_execution"]))
         self.assertIn("fail-closed mode", closed[0])
+        one = self.manager()._plugins["twin-guard"]
+        two = NS(_plugins={"a": one, "b": one})
+        self.assertIn("keep exactly one", pf.problems(two)[0])
 
 
 class TestM1ToolCallsPerTurn(unittest.TestCase):
@@ -243,12 +265,12 @@ class TestH2Refusals(unittest.TestCase):
     def test_approvals_bypassed(self):
         self.assertEqual(tg.approvals_bypassed({}), [])
         self.assertEqual(tg.approvals_bypassed({"approvals": {"mode": "smart",
-                                                              "cron_mode": "deny"}}), [])
+                                                              "cron_mode": " Deny "}}), [])
         for mode in (False, "off", " OFF "):
             with self.subTest(mode=mode):
                 self.assertEqual(tg.approvals_bypassed({"approvals": {"mode": mode}}),
                                  ["approvals.mode"])
-        for cron in ("approve", "allow", "yes", "off"):
+        for cron in ("approve", "allow", "yes", "off", False, True, "maybe", None):
             with self.subTest(cron=cron):
                 self.assertEqual(tg.approvals_bypassed({"approvals": {"cron_mode": cron}}),
                                  ["approvals.cron_mode"])

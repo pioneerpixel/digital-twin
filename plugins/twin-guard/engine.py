@@ -98,12 +98,15 @@ class Engine:
     names tools that carry another tool's arguments in ``arguments``, so the
     sidecar goes inside it."""
 
-    def __init__(self, config, conn, shown_in_full=None, wrapped_tools=(), blocked_tools=()):
+    def __init__(self, config, conn, shown_in_full=None, wrapped_tools=(), blocked_tools=(),
+                 blocked_prefixes=()):
         self.config = config
         self.conn = conn        # decision log (sqlite3 connection)
         self.shown_in_full = shown_in_full
         self.wrapped_tools = frozenset(wrapped_tools)
-        self.blocked_tools = frozenset(blocked_tools)   # never run, not even with approval
+        # tools that never run, not even with approval: by name, or by name prefix
+        self.blocked_tools = frozenset(blocked_tools)
+        self.blocked_prefixes = tuple(blocked_prefixes)
         self.seen = {}          # session -> seen-address mapping
         self.pending = {}       # call_id -> sidecar dict
         self.models = {}        # session -> model the harness reported
@@ -228,7 +231,8 @@ class Engine:
             return B, f"{tool}: argument check failed"
         if sidecar.KEY in args:
             return B, f"{tool}: sidecar was not removed"
-        if tool in self.blocked_tools:
+        if not isinstance(tool, str) or tool in self.blocked_tools or (
+                self.blocked_prefixes and tool.startswith(self.blocked_prefixes)):
             return B, (f"{tool}: this tool is switched off for the twin and can't be "
                        "approved; do the task another way or tell the person")
         meta = self.config["tools"].get(tool)
@@ -283,9 +287,11 @@ class Engine:
             return False
 
     def _approval_text(self, tool, meta, side, shown, unlisted=(), arguments=None):
-        """The approval request. It carries the full arguments (review C1): the
-        person approves the call itself, not the model's summary, and Hermes's
-        "always" answer, keyed on this text, then covers only this exact call."""
+        """The approval request. It carries the full arguments (review C1), so the
+        person approves the call itself, not the model's summary. What a "session"
+        or "always" answer covers is set by the adapter's ``rule_key`` (for
+        Hermes, ``hooks.rule_key``), not by this text: without one, Hermes 0.19.0
+        keys answers on the bare tool name."""
         why = ("tool metadata unknown" if meta is None
                else "not low risk: needs to be reversible, free and reach no one"
                if not gate.is_low_risk(dict(meta), self.config["budget"])
