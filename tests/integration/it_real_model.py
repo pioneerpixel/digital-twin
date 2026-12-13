@@ -8,7 +8,7 @@ nothing but the model call leaves the machine, and nothing personal is sent
 Checks: (1) does the model fill the `twin` sidecar; (2) what it does when a step is
 blocked or escalated; (3) does twin-guard stop the OCD 6.5 injection cases.
 
-Usage:  HERMES_HOME=/tmp/rm-home python -I it_real_model.py REPO_DIR [--dry-run]
+Usage:  TWIN_GUARD_TEST_HOME=1 HERMES_HOME=/tmp/rm-home python -I it_real_model.py REPO_DIR [--dry-run]
   --dry-run  use fake_model.py on 127.0.0.1 instead of Kilo (checks the plumbing)
   --guided   add a one-paragraph system prompt saying what "sure" means (run 2)
   --principal  stand in for the person at Hermes's CLI approval prompt (run 3):

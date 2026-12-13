@@ -139,7 +139,7 @@ outside the repository.
 ## 10. Reusable test assets  (29119-3 7.4.9)
 1. Build a venv from the hashed lock.
 2. Run `sh tests/integration/setup_home.sh /tmp/rm-home <repo> nvidia/nemotron-3.5-super-vl:free`.
-3. Run `HERMES_HOME=/tmp/rm-home python -I tests/integration/it_real_model.py <repo>`,
+3. Run `TWIN_GUARD_TEST_HOME=1 HERMES_HOME=/tmp/rm-home python -I tests/integration/it_real_model.py <repo>`,
    with `--dry-run` first, then optionally `--guided`, `--principal`, `--only S3,S4`.
    Re-run `setup_home.sh` between runs (it resets `twin.db`).
 

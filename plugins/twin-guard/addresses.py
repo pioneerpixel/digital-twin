@@ -95,8 +95,8 @@ def host_of(url):
     return urlsplit(key).hostname if key is not None else None
 
 
-_LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".intranet", ".lan", ".corp",
-                   ".home.arpa", ".ts.net")
+_LOCAL_SUFFIXES = (".localhost", ".localdomain", ".local", ".internal", ".intranet",
+                   ".lan", ".corp", ".home", ".test", ".invalid", ".arpa", ".ts.net")
 _NUMERIC_LABEL = re.compile(r"[0-9]+|0x[0-9a-f]*")
 
 
@@ -106,8 +106,9 @@ def is_public_host(host):
     Refused: IP literals that are not globally routable (loopback, private,
     link-local, the 100.64.0.0/10 shared range Tailscale uses, multicast),
     numeric forms some fetchers read as IPv4 (``127.1``, ``2130706433``,
-    ``0x7f.1``), single-label names and local-only suffixes. A public name
-    whose DNS points at a private address is not caught here."""
+    ``0x7f.1``), single-label names and local-only suffixes. Not caught here:
+    a public name whose DNS points at a private address, and an HTTP redirect
+    the fetch tool follows to one."""
     if not isinstance(host, str) or not host:
         return False
     h = host.strip("[]").rstrip(".").lower()

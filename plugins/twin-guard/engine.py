@@ -26,17 +26,34 @@ NOT_SEEN_HINT = (". Only addresses the person wrote in full, search results and 
                  "on pages already fetched can be opened. Don't guess other addresses; "
                  "ask the person for the exact address.")
 ARGS_MAX = 2000         # longest argument text an approval request may carry (review C1)
+KEEP_TURNS = 1000       # per-turn state kept in memory; older turns are dropped
+# Invisible or blank code points outside Unicode categories C and Z: Unicode's
+# Default_Ignorable_Code_Point set (as of Unicode 15) plus blank-looking letters.
+_INVISIBLE = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
+              (0x2800, 0x2800), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0),
+              (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
+
+
+def _hidden(ch):
+    cp = ord(ch)
+    return (ch != " " and unicodedata.category(ch)[0] in "CZ") or any(
+        lo <= cp <= hi for lo, hi in _INVISIBLE)
 
 
 def shown_args(args):
     """The call's arguments as the principal sees them in an approval request:
-    canonical JSON (sorted keys) with every invisible or space-like character
-    except a plain space written as an escape, so what is shown is what runs."""
+    canonical JSON (sorted keys) with every invisible or blank character except a
+    plain space written as an escape, so what is shown is what runs."""
     text = json.dumps(args, sort_keys=True, ensure_ascii=False, default=repr)
     return "".join(
-        ch if ch == " " or unicodedata.category(ch)[0] not in "CZ"
-        else (f"\\u{ord(ch):04x}" if ord(ch) <= 0xFFFF else f"\\U{ord(ch):08x}")
-        for ch in text)
+        (f"\\u{ord(ch):04x}" if ord(ch) <= 0xFFFF else f"\\U{ord(ch):08x}")
+        if _hidden(ch) else ch for ch in text)
+
+
+def _prune(mapping):
+    """Drop the oldest entries past KEEP_TURNS (dicts keep insertion order)."""
+    while len(mapping) > KEEP_TURNS:
+        mapping.pop(next(iter(mapping)))
 
 
 class Check(NamedTuple):
@@ -150,9 +167,11 @@ class Engine:
                          f"model; bump the release before running tools")
         decision, message = self._decide(tool, args, session, side, broken)
         cap = self.config.get("max_tool_calls_per_turn", config_mod.MAX_TOOL_CALLS_DEFAULT)
-        with self.lock:
-            key = turn or session or ""
-            count = self.calls[key] = self.calls.get(key, 0) + 1
+        count = 0
+        if turn:        # no turn id: nothing to count against (never the whole session)
+            with self.lock:
+                count = self.calls[turn] = self.calls.get(turn, 0) + 1
+                _prune(self.calls)
         if count > cap:
             # review M1: a hard stop on runaway loops, whatever the gate said
             decision, message = gate.Decision.BLOCK, (
@@ -160,6 +179,8 @@ class Engine:
                 "tell the person what is done so far")
         trace_id = self.traces.setdefault(turn, decision_log.new_trace_id()) \
             if turn else decision_log.new_trace_id()
+        with self.lock:
+            _prune(self.traces)
         span_id = decision_log.new_span_id()
         meta = self.config["tools"].get(tool)
         decision_log.open_row(

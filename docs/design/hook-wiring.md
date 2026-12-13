@@ -550,29 +550,41 @@ A pre-deployment review found five gaps; each fix fails closed and has tests in
   address arguments the person approved the summary, not the call, and Hermes keys
   `[a]lways` on the tool name plus a hash of this text, so with no summary one
   "always" covered every later call of that tool. Now the text adds `Arguments:` as
-  canonical JSON (sorted keys; invisible and space-like characters written as
-  escapes). Over 2000 characters, the call is blocked rather than asked.
+  canonical JSON (sorted keys; invisible, blank and default-ignorable characters
+  written as escapes). Over 2000 characters, the call is blocked rather than asked.
 - **H2. More start-up refusals.** twin-guard refuses to start while
-  `streaming.enabled` or `display.streaming` is on (the reply would go out before the
-  output filter) or while `memory.user_profile_enabled` is not explicitly false
-  (DC-02). When Hermes's YOLO mode is on (`tools.approval._YOLO_MODE_FROZEN`), an
-  escalation is blocked, since YOLO would answer it without asking. Open: the
-  per-session YOLO flag, the approvals mode and the disabled toolsets, whose 0.19.0
-  names are to be read on the install.
+  `streaming.enabled` or `display.streaming` is on, a scalar `streaming: true`
+  included (the reply would go out before the output filter), or while
+  `memory.user_profile_enabled` is not explicitly false (DC-02). When Hermes's YOLO
+  mode is on (`tools.approval._YOLO_MODE_FROZEN`), an escalation is blocked, since
+  YOLO would answer it without asking; inside Hermes, a flag that can't be read
+  counts as on. Open: the per-session YOLO flag, the approvals mode and the
+  disabled toolsets, whose 0.19.0 names are to be read on the install.
 - **H3. The guarded process can't rewrite the guard.** Loaded by Hermes, twin-guard
-  refuses to start as root, with `db_path` inside the plugin directory, or when the
-  twin's user could change or replace any file under the plugin directory,
-  `config.yaml` or `.env` (writable, or in a writable directory without the sticky
-  bit protecting a file someone else owns). Deployment: plugin directory and its
-  parent root-owned and read-only; Hermes home root-owned, group-writable for the
-  twin and sticky (`chmod 1770`); `config.yaml` and `.env` root-owned. Integration
-  homes under `/tmp/` relax this to a warning with `TWIN_GUARD_TEST_HOME=1`.
+  refuses to start as root, with `db_path` inside the plugin directory, with no
+  `config.yaml` at `$HERMES_HOME` (or `~/.hermes`), or when the twin's user could
+  change, replace or create any of: the plugin directory and everything under it,
+  `config.yaml`, `.env`, or any directory Python imports code from (`sys.path`, and
+  the user site directory when it is on). A path counts when it is writable, when
+  its directory is writable without the sticky bit protecting something another
+  user owns, or when any ancestor could be renamed (the whole tree moved aside).
+  The plugin directory's parent must not be writable at all, since a new plugin
+  beside twin-guard would run too. Deployment: Hermes home outside the twin user's
+  own home (for example `/srv/twin/hermes`), root-owned, group-writable for the twin
+  and sticky (`chmod 1770`); plugin directory and its parent root-owned and
+  read-only; `config.yaml` and `.env` root-owned (create `.env` even if empty);
+  Hermes in a root-owned virtual environment; run with `PYTHONNOUSERSITE=1`.
+  Integration homes under `/tmp/` relax this to a warning with
+  `TWIN_GUARD_TEST_HOME=1`. To confirm on the install: whether Hermes writes
+  `config.yaml` at runtime, and how it finds its home under profiles.
 - **M1. Tool calls per turn.** `max_tool_calls_per_turn` (default 50): past it, every
-  call in that turn blocks. A hard stop on loops, whatever the gate says.
+  call in that turn blocks. A hard stop on loops, whatever the gate says. Calls with
+  no turn id are not counted. Per-turn state keeps the last 1000 turns.
 - **M2. Public hosts only, unless the person typed the address.** Search results and
   page links to loopback, private, link-local, shared (100.64.0.0/10, Tailscale),
   multicast, numeric-form, single-label or local-suffix hosts are blocked. Not
-  caught: a public name whose DNS points at a private address.
+  caught: a public name whose DNS points at a private address, and an HTTP redirect
+  the fetch tool follows to a private address.
 
 ## Implementation History
 - 2026-12-12: section 2.12 (pre-deployment review fixes C1, H2, H3, M1, M2) built with tests; plugin 0.0.6. Integration homes put the decision log in `$HERMES_HOME/data/`.

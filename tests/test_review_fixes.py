@@ -41,6 +41,11 @@ class TestC1ApprovalShowsArguments(unittest.TestCase):
         self.assertIn("a\\u200b.md\\u00a0x\\U000e0041", check.message)
         self.assertNotIn("​", check.message)
 
+    def test_blank_letters_and_ignorables_shown_as_escapes(self):
+        shown = engine.shown_args({"p": "notes\u3164.txt", "to": "al\ufe0fice\u034f\u2800"})
+        for esc in ("\\u3164", "\\ufe0f", "\\u034f", "\\u2800"):
+            self.assertIn(esc, shown)
+
     def test_non_ascii_text_stays_readable(self):
         self.assertEqual(engine.shown_args({"q": "Bücher"}), '{"q": "Bücher"}')
 
@@ -83,6 +88,24 @@ class TestM1ToolCallsPerTurn(unittest.TestCase):
         self.assertEqual(blocked, 2)    # blocks are logged like any decision
 
 
+    def test_no_turn_id_is_not_capped(self):
+        cfg = config.parse("max_tool_calls_per_turn = 2\n" + TOML % "t.db")
+        conn = tg.decision_log.open_db(":memory:")
+        tg.decision_log.record_release(conn, cfg["release"])
+        e = engine.Engine(cfg, conn, shown_in_full=lambda t: True)
+        e.note_user_message("s1", "", model="m")
+        got = {e.check_tool_call("s1", "", f"c{i}", "x", {}).decision for i in range(5)}
+        self.assertEqual(got, {D.ESCALATE})
+
+    def test_per_turn_state_is_bounded(self):
+        e = make()
+        with mock.patch.object(engine, "KEEP_TURNS", 3):
+            for i in range(10):
+                e.check_tool_call("s1", f"t{i}", f"c{i}", "x", {})
+        self.assertEqual(list(e.calls), ["t7", "t8", "t9"])
+        self.assertEqual(list(e.traces), ["t7", "t8", "t9"])
+
+
 class TestM2PublicHosts(unittest.TestCase):
     def test_is_public_host(self):
         for host in ("docs.example", "example.com", "8.8.8.8", "2606:4700::1111"):
@@ -92,7 +115,8 @@ class TestM2PublicHosts(unittest.TestCase):
                      "100.64.0.7", "::1", "fe80::1", "::ffff:127.0.0.1", "224.0.0.1",
                      "0.0.0.0", "localhost", "a.localhost", "printer.local", "box.lan",
                      "svc.internal", "x.home.arpa", "node.tail1234.ts.net", "intranet",
-                     "127.1", "2130706433", "0x7f.1", "", None):
+                     "127.1", "2130706433", "0x7f.1", "localhost.localdomain", "router.home",
+                     "a.test", "x.invalid", "1.0.0.127.in-addr.arpa", "", None):
             with self.subTest(host=host):
                 self.assertFalse(addresses.is_public_host(host))
 
@@ -128,6 +152,25 @@ class TestH2Refusals(unittest.TestCase):
         self.assertEqual(tg.streaming_on({"streaming": {"enabled": True},
                                           "display": {"streaming": "yes"}}),
                          ["streaming.enabled", "display.streaming"])
+
+    def test_streaming_scalar_counts(self):
+        self.assertEqual(tg.streaming_on({"streaming": True}), ["streaming.enabled"])
+        self.assertEqual(tg.streaming_on({"streaming": "off", "display": {"x": 1}}), [])
+
+    def test_yolo_inside_hermes(self):
+        import sys, types
+        fake_tools = types.ModuleType("tools")
+        cases = ((None, True),                 # flag can't be read: count as on
+                 ("false", False), ("0", False), ("1", True), (True, True))
+        for value, want in cases:
+            approval = types.ModuleType("tools.approval")
+            if value is not None:
+                approval._YOLO_MODE_FROZEN = value
+            fake_tools.approval = approval
+            with self.subTest(value=value), mock.patch.dict(sys.modules, {
+                    "hermes_cli": types.ModuleType("hermes_cli"), "tools": fake_tools,
+                    "tools.approval": approval}):
+                self.assertIs(hooks.hermes_yolo_on(), want)
 
     def test_user_profile_on_unless_explicitly_off(self):
         self.assertEqual(tg.user_profile_on({}), ["memory.user_profile_enabled"])
@@ -176,11 +219,18 @@ class TestH3GuardFiles(unittest.TestCase):
             f.write_text("x")
             self.assertIn(str(f), tg.replaceable([d]))
 
-    def test_missing_paths_ignored(self):
+    def test_missing_file_in_writable_dir_counts(self):
+        # the twin could create it (a planted .env is loaded at the next start)
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(tg.replaceable([pathlib.Path(d, ".env")]),
+                             [str(pathlib.Path(d, ".env"))])
+
+    @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid() != 0, "POSIX, not root")
+    def test_missing_path_without_writable_parent_ignored(self):
         self.assertEqual(tg.replaceable(["/no/such/path/twin-guard"]), [])
 
     @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid() != 0, "POSIX, not root")
-    def test_read_only_tree_passes_writable_parent_fails(self):
+    def test_read_only_tree_under_renamable_ancestor_counts(self):
         with tempfile.TemporaryDirectory() as d:
             plugin = pathlib.Path(d, "plugins", "twin-guard")
             plugin.mkdir(parents=True)
@@ -189,12 +239,36 @@ class TestH3GuardFiles(unittest.TestCase):
             os.chmod(plugin, 0o555)
             os.chmod(plugin.parent, 0o555)
             try:
-                self.assertEqual(tg.replaceable([plugin]), [])
-                os.chmod(plugin.parent, 0o755)          # plugins dir writable: rename possible
+                # d is ours and writable, so plugins/ could be moved aside
                 self.assertEqual(tg.replaceable([plugin]), [str(plugin)])
             finally:
-                for p in (plugin.parent, plugin, plugin / "engine.py"):
-                    os.chmod(p, 0o755)
+                for q in (plugin.parent, plugin, plugin / "engine.py"):
+                    os.chmod(q, 0o755)
+
+    def test_nothing_writable_passes(self):
+        with tempfile.TemporaryDirectory() as d:
+            plugin = pathlib.Path(d, "twin-guard")
+            plugin.mkdir()
+            (plugin / "engine.py").write_text("x")
+            with mock.patch.object(tg.os, "access", return_value=False):
+                self.assertEqual(tg.replaceable([plugin]), [])
+            # only one ancestor's parent writable: the tree counts
+            target = str(plugin.parent.parent)
+            with mock.patch.object(tg.os, "access", side_effect=lambda q, m: str(q) == target):
+                self.assertEqual(tg.replaceable([plugin]), [str(plugin)])
+
+    def test_limit(self):
+        with tempfile.TemporaryDirectory() as d:
+            for i in range(5):
+                pathlib.Path(d, f"f{i}").write_text("x")
+            self.assertEqual(len(tg.replaceable([d], limit=2)), 2)
+
+    def test_python_code_paths_cover_sys_path(self):
+        import sys
+        paths = tg._python_code_paths()
+        for entry in sys.path:
+            if entry:
+                self.assertIn(entry, paths)
 
     def test_live_checks_refuse_root(self):
         with tempfile.TemporaryDirectory() as d:
@@ -217,7 +291,10 @@ class TestH3GuardFiles(unittest.TestCase):
             path = pathlib.Path(d, "twin.toml")
             path.write_text(TOML % (pathlib.Path(data, "t.db").as_posix()))
             with mock.patch.object(tg.os, "geteuid", create=True, return_value=1000), \
-                    mock.patch.dict(os.environ, {"HERMES_HOME": d}):
+                    mock.patch.dict(os.environ, {"HERMES_HOME": data}):
+                with self.assertRaisesRegex(config.ConfigError, "no Hermes config"):
+                    tg._live_checks(path)
+                pathlib.Path(data, "config.yaml").write_text("x")
                 with self.assertRaisesRegex(config.ConfigError, "could change twin-guard"):
                     tg._live_checks(path)
 

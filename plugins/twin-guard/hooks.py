@@ -68,12 +68,20 @@ def hermes_yolo_on():
     """True when Hermes's YOLO mode would skip the approval gate (review H2).
     Reads ``tools.approval._YOLO_MODE_FROZEN`` (named in TWIN-TCR-002, section 8).
     Hermes's per-session YOLO flag is not read yet: its name in 0.19.0 still has
-    to be confirmed on the install."""
+    to be confirmed on the install. Inside Hermes, a flag that can't be read
+    counts as on (fail closed); outside Hermes (unit tests) it is off."""
     try:
-        from tools import approval      # Hermes 0.19.0
+        import hermes_cli  # noqa: F401
     except Exception:  # noqa: BLE001 (not running inside Hermes)
         return False
-    return bool(getattr(approval, "_YOLO_MODE_FROZEN", False))
+    try:
+        from tools import approval      # Hermes 0.19.0
+        value = approval._YOLO_MODE_FROZEN
+    except Exception:  # noqa: BLE001 (can't tell: count it as on)
+        return True
+    if isinstance(value, str):
+        return value.strip().lower() not in {"", "false", "0", "no", "off"}
+    return bool(value)
 
 
 def _forward(name):

@@ -112,7 +112,7 @@ The scripts in section 2, this report, and run logs kept outside the repository.
 For each Hermes upgrade:
 1. Build a venv from a hashed lock.
 2. Run `sh tests/integration/setup_home.sh /tmp/<dir> <repo>`.
-3. Run each script with `HERMES_HOME=/tmp/<dir>` and `NO_PROXY=127.0.0.1`.
+3. Run each script with `HERMES_HOME=/tmp/<dir>`, `NO_PROXY=127.0.0.1` and `TWIN_GUARD_TEST_HOME=1` (since plugin 0.0.6).
 
 `it_bridge.py` also needs `tools.tool_search.enabled: "on"` and `[tools.it_read]` /
 `[tools.tool_search]` entries in the test `twin.toml`.

@@ -88,9 +88,10 @@ def streaming_on(hermes_config):
     Missing counts as off, Hermes 0.19.0's default (TWIN-TCR-002, section 8)."""
     cfg = hermes_config if isinstance(hermes_config, dict) else {}
     on = []
-    for name, section, key in (("streaming.enabled", _section(cfg, "streaming"), "enabled"),
-                               ("display.streaming", _section(cfg, "display"), "streaming")):
-        value = section.get(key)
+    for name, section, key in (("streaming.enabled", "streaming", "enabled"),
+                               ("display.streaming", "display", "streaming")):
+        raw = cfg.get(section)
+        value = raw.get(key) if isinstance(raw, dict) else raw   # a scalar counts too
         if value is not None and str(value).strip().lower() not in _OFF | {""}:
             on.append(name)
     return on
@@ -109,37 +110,66 @@ def user_profile_on(hermes_config):
     return on
 
 
-def replaceable(paths):
-    """Paths this process could change or replace (review H3), checking each
-    path and, for a directory, everything under it. A file counts when it is
-    writable, or when its directory is writable without the sticky bit protecting
-    a file someone else owns. The guard's code and settings must pass this, or the
-    process it guards could rewrite them."""
+def replaceable(paths, limit=None):
+    """Paths this process could change, replace or create (review H3).
+
+    For each path: the path itself, every ancestor up to the root, and, for a
+    directory, everything under it. A path counts when it is writable, or when
+    its directory is writable without the sticky bit protecting something
+    another user owns (so it could be renamed, removed, or created if missing).
+    An ancestor counts when it could be renamed: the twin could then move the
+    whole tree aside and put its own in place. Stops after ``limit`` finds."""
     euid = os.geteuid() if hasattr(os, "geteuid") else None
-    found = []
+    found, done = [], set()
 
-    def check(path):
+    def movable(p):
+        parent = p.parent
+        if parent == p or not os.access(parent, os.W_OK):
+            return False
+        if not os.path.lexists(p):
+            return True                         # missing: it could be created
+        sticky = parent.stat().st_mode & stat.S_ISVTX
+        return not (sticky and p.lstat().st_uid != euid)
+
+    def check(p, ancestors):
+        if str(p) in done:
+            return
+        done.add(str(p))
         try:
-            if os.access(path, os.W_OK):
-                found.append(str(path))
-                return
-            parent = path.parent
-            if os.access(parent, os.W_OK):
-                sticky = parent.stat().st_mode & stat.S_ISVTX
-                if not (sticky and path.lstat().st_uid != euid):
-                    found.append(str(path))
+            bad = os.access(p, os.W_OK) or movable(p) or (
+                ancestors and any(movable(a) for a in p.parents))
         except OSError:
-            found.append(str(path))         # can't tell: count it
+            bad = True                          # can't tell: count it
+        if bad:
+            found.append(str(p))
 
-    for top in map(pathlib.Path, paths):
-        if not top.exists():
-            continue
-        check(top)
+    def full():
+        return limit is not None and len(found) >= limit
+
+    for top in paths:
+        top = pathlib.Path(os.path.abspath(top))
+        check(top, ancestors=True)
         if top.is_dir() and not top.is_symlink():
             for root, dirs, files in os.walk(top):
                 for name in dirs + files:
-                    check(pathlib.Path(root) / name)
+                    check(pathlib.Path(root) / name, ancestors=False)
+                    if full():
+                        return found
+        if full():
+            return found
     return found
+
+
+def _python_code_paths():
+    """Every place this interpreter imports code from: ``sys.path`` (standard
+    library, site-packages, Hermes itself) and the user site directory when it
+    is on, since a planted ``usercustomize.py`` there runs at every start."""
+    import site
+    import sys
+    paths = [p or os.getcwd() for p in sys.path]     # "" means the current directory
+    if site.ENABLE_USER_SITE:
+        paths.append(site.getusersitepackages())
+    return paths
 
 
 def _test_home(home):
@@ -149,9 +179,10 @@ def _test_home(home):
     if os.environ.get("TWIN_GUARD_TEST_HOME") != "1":
         return False
     try:
-        return pathlib.Path(home).resolve().parts[:2] == ("/", "tmp")
+        parts = pathlib.Path(home).resolve().parts
     except OSError:
         return False
+    return parts[:2] == ("/", "tmp") or parts[:3] == ("/", "private", "tmp")   # macOS
 
 
 def _live_checks(path):
@@ -168,7 +199,14 @@ def _live_checks(path):
         raise config.ConfigError("db_path must be outside the plugin directory, which "
                                  "must not be writable; use an absolute path")
     home = pathlib.Path(os.environ.get("HERMES_HOME") or pathlib.Path.home() / ".hermes")
-    found = replaceable([plugin_dir, home / "config.yaml", home / ".env"])
+    if not (home / "config.yaml").is_file():
+        raise config.ConfigError(f"no Hermes config at {home / 'config.yaml'}, so it can't "
+                                 "be checked; set HERMES_HOME to the twin's Hermes home")
+    found = []
+    if os.access(plugin_dir.parent, os.W_OK):
+        found.append(str(plugin_dir.parent))    # a new plugin beside twin-guard runs too
+    found += replaceable([plugin_dir, home / "config.yaml", home / ".env",
+                          *_python_code_paths()], limit=6)
     if found and _test_home(home):
         log.warning("twin-guard: TEST HOME, guard files are writable: %s", ", ".join(found[:5]))
         return
