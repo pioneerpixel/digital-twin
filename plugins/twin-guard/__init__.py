@@ -11,7 +11,9 @@ harness-neutral core, checked by tests/test_boundary.py.
 """
 
 import logging
+import os
 import pathlib
+import stat
 
 from . import (addresses, config, decision_log, engine, gate, hooks,  # noqa: F401
                label, output_filter, redactor, sanitizer, sidecar)
@@ -19,7 +21,7 @@ from . import (addresses, config, decision_log, engine, gate, hooks,  # noqa: F4
 __all__ = ["addresses", "config", "decision_log", "engine", "gate", "hooks", "label",
            "output_filter", "redactor", "sanitizer",
            "sidecar", "register", "CONFIG_PATH", "side_tasks_on", "self_learning_on",
-           "write_approval_off"]
+           "write_approval_off", "streaming_on", "user_profile_on", "replaceable"]
 
 CONFIG_PATH = pathlib.Path(__file__).resolve().parent / "twin.toml"
 log = logging.getLogger("twin_guard")
@@ -80,6 +82,103 @@ def write_approval_off(hermes_config):
     return off
 
 
+def streaming_on(hermes_config):
+    """Streaming settings that are on (review H2, ADR 0001 amendment): with
+    streaming, gateways send the raw reply before ``transform_llm_output`` runs.
+    Missing counts as off, Hermes 0.19.0's default (TWIN-TCR-002, section 8)."""
+    cfg = hermes_config if isinstance(hermes_config, dict) else {}
+    on = []
+    for name, section, key in (("streaming.enabled", _section(cfg, "streaming"), "enabled"),
+                               ("display.streaming", _section(cfg, "display"), "streaming")):
+        value = section.get(key)
+        if value is not None and str(value).strip().lower() not in _OFF | {""}:
+            on.append(name)
+    return on
+
+
+def user_profile_on(hermes_config):
+    """The user profile (USER.md in every system prompt) unless explicitly off
+    (review H2, ADR 0001, TWIN-SR-DC-02). Hermes's default is on."""
+    cfg = hermes_config if isinstance(hermes_config, dict) else {}
+    on = []
+    for name, value in (("memory.user_profile_enabled",
+                         _section(cfg, "memory").get("user_profile_enabled", True)),
+                        ("user_profile_enabled", cfg.get("user_profile_enabled", False))):
+        if value is None or str(value).strip().lower() not in _OFF:
+            on.append(name)
+    return on
+
+
+def replaceable(paths):
+    """Paths this process could change or replace (review H3), checking each
+    path and, for a directory, everything under it. A file counts when it is
+    writable, or when its directory is writable without the sticky bit protecting
+    a file someone else owns. The guard's code and settings must pass this, or the
+    process it guards could rewrite them."""
+    euid = os.geteuid() if hasattr(os, "geteuid") else None
+    found = []
+
+    def check(path):
+        try:
+            if os.access(path, os.W_OK):
+                found.append(str(path))
+                return
+            parent = path.parent
+            if os.access(parent, os.W_OK):
+                sticky = parent.stat().st_mode & stat.S_ISVTX
+                if not (sticky and path.lstat().st_uid != euid):
+                    found.append(str(path))
+        except OSError:
+            found.append(str(path))         # can't tell: count it
+
+    for top in map(pathlib.Path, paths):
+        if not top.exists():
+            continue
+        check(top)
+        if top.is_dir() and not top.is_symlink():
+            for root, dirs, files in os.walk(top):
+                for name in dirs + files:
+                    check(pathlib.Path(root) / name)
+    return found
+
+
+def _test_home(home):
+    """A throwaway integration home (tests/integration/setup_home.sh): only with
+    TWIN_GUARD_TEST_HOME=1 and a Hermes home under /tmp/, so a line planted in
+    a real home's .env can't switch the guard-file check off."""
+    if os.environ.get("TWIN_GUARD_TEST_HOME") != "1":
+        return False
+    try:
+        return pathlib.Path(home).resolve().parts[:2] == ("/", "tmp")
+    except OSError:
+        return False
+
+
+def _live_checks(path):
+    """Start-up checks for the real install only (``register`` called by Hermes
+    with no arguments): not root, guard files not replaceable, decision log
+    outside the plugin directory (review H3)."""
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        raise config.ConfigError("Hermes runs as root, so file permissions can't protect "
+                                 "twin-guard; run it as the twin's own user")
+    plugin_dir = path.resolve().parent
+    db = pathlib.Path(config.load(path)["db_path"])
+    db = (db if db.is_absolute() else plugin_dir / db).resolve()
+    if plugin_dir == db.parent or plugin_dir in db.parents:
+        raise config.ConfigError("db_path must be outside the plugin directory, which "
+                                 "must not be writable; use an absolute path")
+    home = pathlib.Path(os.environ.get("HERMES_HOME") or pathlib.Path.home() / ".hermes")
+    found = replaceable([plugin_dir, home / "config.yaml", home / ".env"])
+    if found and _test_home(home):
+        log.warning("twin-guard: TEST HOME, guard files are writable: %s", ", ".join(found[:5]))
+        return
+    if found:
+        raise config.ConfigError(
+            "the twin's user could change twin-guard or Hermes settings; make these "
+            "read-only to it (root-owned, directory not writable or sticky): "
+            + ", ".join(found[:5]) + (f" and {len(found) - 5} more" if len(found) > 5 else ""))
+
+
 def _hermes_write_approval_off():
     """Ask Hermes itself, since its gate fails open if it cannot load or read
     the config (tools/memory_tool.py, tools/skill_manager_tool.py)."""
@@ -101,6 +200,8 @@ def register(ctx, config_path=None, hermes_config=None):
     nothing real to the model."""
     path = pathlib.Path(config_path or CONFIG_PATH)
     try:
+        if config_path is None:
+            _live_checks(path)
         hermes = hermes_config if hermes_config is not None else _hermes_config()
         on = side_tasks_on(hermes)
         if on:
@@ -110,6 +211,16 @@ def register(ctx, config_path=None, hermes_config=None):
         if on:
             raise config.ConfigError(
                 "Hermes would change skills without review; set to false: "
+                + ", ".join(on))
+        on = streaming_on(hermes)
+        if on:
+            raise config.ConfigError(
+                "Hermes would send the reply before the output filter; set to false: "
+                + ", ".join(on))
+        on = user_profile_on(hermes)
+        if on:
+            raise config.ConfigError(
+                "Hermes would put the user profile in every prompt; set to false: "
                 + ", ".join(on))
         off = write_approval_off(hermes)
         if hermes_config is None:

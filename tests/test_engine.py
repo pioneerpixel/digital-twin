@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests._load import load
+from tests._load import load, example_toml
 from tests.test_hooks import CFG, SURE, URL, new_db
 
 tg = load()
@@ -123,7 +123,7 @@ class TestEngineStart(unittest.TestCase):
     def test_start_loads_config_and_opens_log(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "twin.toml"
-            path.write_text((tg.CONFIG_PATH.parent / "twin.example.toml").read_text())
+            path.write_text(example_toml())
             cfg, conn = engine.start(path)
             try:
                 self.assertTrue((Path(d) / cfg["db_path"]).exists())

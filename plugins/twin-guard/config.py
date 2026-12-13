@@ -38,7 +38,8 @@ import tomllib
 from types import MappingProxyType
 
 TOP_KEYS = {"budget", "tools", "agent_id", "db_path", "verdict_command", "release",
-            "output_hosts", "link_hosts", "redact_names"}
+            "output_hosts", "link_hosts", "redact_names", "max_tool_calls_per_turn"}
+MAX_TOOL_CALLS_DEFAULT = 50
 RELEASE_KEYS = {"version", "semconv_commit", "model", "policy"}
 TOOL_KEYS = {"reversible", "cost", "reaches", "address_args", "seeds"}
 SEEDS = ("search", "links")
@@ -67,6 +68,9 @@ def parse(text):
     verdict_command = data.get("verdict_command", False)
     if not isinstance(verdict_command, bool):
         raise ConfigError("verdict_command must be true or false")
+    max_calls = data.get("max_tool_calls_per_turn", MAX_TOOL_CALLS_DEFAULT)
+    if isinstance(max_calls, bool) or not isinstance(max_calls, int) or max_calls < 1:
+        raise ConfigError("max_tool_calls_per_turn must be a whole number, 1 or more")
     release = data.get("release")
     if not isinstance(release, dict) or set(release) != RELEASE_KEYS or not all(
             isinstance(v, str) and v for v in release.values()):
@@ -99,6 +103,7 @@ def parse(text):
         "verdict_command": verdict_command, "release": MappingProxyType(dict(release)),
         "output_hosts": hosts, "link_hosts": link_hosts,
         "redact_names": tuple(n.strip() for n in names),
+        "max_tool_calls_per_turn": max_calls,
     })
 
 

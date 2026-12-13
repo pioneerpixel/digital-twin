@@ -56,7 +56,7 @@ review_reqs = [q for q in fake.requests
                if "Review the conversation above" in json.dumps(q.get("messages", [])[-1:])]
 print("review fork reached the model:", bool(review_reqs))
 import sqlite3
-db = H / "plugins" / "twin-guard" / "twin.db"
+db = H / "data" / "twin.db"
 if db.exists():
     rows = sqlite3.connect(f"file:{db}?mode=ro", uri=True).execute(
         "SELECT twin_decision_choice FROM decisions ORDER BY start_time").fetchall()

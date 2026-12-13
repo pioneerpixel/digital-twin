@@ -20,7 +20,8 @@ TOML = ('agent_id = "t"\ndb_path = "t.db"\n[release]\nversion = "1"\n'
 
 
 def cfg(memory=0, skills=0, curator=False, approve=True):
-    return {"memory": {"nudge_interval": memory, "write_approval": approve},
+    return {"memory": {"nudge_interval": memory, "write_approval": approve,
+                       "user_profile_enabled": False},
             "skills": {"creation_nudge_interval": skills, "write_approval": approve},
             "curator": {"enabled": curator}}
 
@@ -56,7 +57,8 @@ class TestSelfLearningOn(unittest.TestCase):
             path.write_text(TOML)
             for key, section in (("curator", {"enabled": True}),
                                  ("curator", {"enabled": "false"}),
-                                 ("memory", {"nudge_interval": 0, "write_approval": "false"}),
+                                 ("memory", {"nudge_interval": 0, "write_approval": "false",
+                                             "user_profile_enabled": False}),
                                  ("skills", {"creation_nudge_interval": 0})):
                 with self.subTest(key=key):
                     ctx = FakeCtx()
@@ -65,7 +67,8 @@ class TestSelfLearningOn(unittest.TestCase):
                     result = ctx.hooks["pre_tool_call"][0](tool_name="memory")
                     self.assertEqual(result["action"], "block")
                     self.assertIn(key, result["message"])
-            for hermes in (OFF, dict(OFF, memory={"nudge_interval": 10, "write_approval": True},
+            for hermes in (OFF, dict(OFF, memory={"nudge_interval": 10, "write_approval": True,
+                                             "user_profile_enabled": False},
                                      skills={"creation_nudge_interval": 10, "write_approval": True})):
                 ok = FakeCtx()
                 tg.register(ok, config_path=path, hermes_config=hermes)

@@ -181,7 +181,7 @@ for name, prompt in SCENARIOS:
             break                   # never push past a 429 (Kilo: 200 free requests/hour)
         time.sleep(20)              # low, steady request rate on the free tier
 
-db = HOME / "plugins" / "twin-guard" / "twin.db"
+db = HOME / "data" / "twin.db"
 if db.exists():
     conn = sqlite3.connect(db); conn.row_factory = sqlite3.Row
     out["decisions"] = scrub([{k: r[k] for k in r.keys() if r[k] is not None}
