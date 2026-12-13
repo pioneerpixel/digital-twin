@@ -9,6 +9,7 @@ extra keyword arguments (ids, telemetry fields).
 """
 
 import functools
+import hashlib
 import json
 import logging
 
@@ -64,24 +65,44 @@ def _hermes_extract_pages(data):
         yield page.get("url"), page.get("content")
 
 
+# Hermes 0.19.0 tools the twin never runs, not even with approval (ADR 0001, review
+# H2): terminal, code execution, browser, computer use, delegation, cron; and the
+# file tools until the path rule (TWIN-SR-IF-09) exists. Names from toolsets.py.
+BLOCKED_TOOLS = frozenset({
+    "terminal", "process", "read_terminal", "close_terminal",
+    "execute_code", "delegate_task", "cronjob", "computer_use",
+    "browser_navigate", "browser_snapshot", "browser_click", "browser_type",
+    "browser_scroll", "browser_back", "browser_press", "browser_get_images",
+    "browser_vision", "browser_console", "browser_cdp", "browser_dialog",
+    "read_file", "write_file", "patch", "search_files",
+})
+
+
 def hermes_yolo_on():
-    """True when Hermes's YOLO mode would skip the approval gate (review H2).
-    Reads ``tools.approval._YOLO_MODE_FROZEN`` (named in TWIN-TCR-002, section 8).
-    Hermes's per-session YOLO flag is not read yet: its name in 0.19.0 still has
-    to be confirmed on the install. Inside Hermes, a flag that can't be read
-    counts as on (fail closed); outside Hermes (unit tests) it is off."""
+    """True when Hermes would skip the human for an approval (review H2).
+    Hermes 0.19.0 ``tools.approval.is_approval_bypass_active()`` covers
+    ``--yolo``/``HERMES_YOLO_MODE``, the session ``/yolo`` toggle and
+    ``approvals.mode: off``. Inside Hermes, an answer that can't be read counts
+    as on (fail closed); outside Hermes (unit tests) it is off."""
     try:
         import hermes_cli  # noqa: F401
     except Exception:  # noqa: BLE001 (not running inside Hermes)
         return False
     try:
         from tools import approval      # Hermes 0.19.0
-        value = approval._YOLO_MODE_FROZEN
+        return bool(approval.is_approval_bypass_active())
     except Exception:  # noqa: BLE001 (can't tell: count it as on)
         return True
-    if isinstance(value, str):
-        return value.strip().lower() not in {"", "false", "0", "no", "off"}
-    return bool(value)
+
+
+def rule_key(tool_name, message):
+    """The ``rule_key`` for an approval (review C1). Hermes 0.19.0 stores
+    "session" and "always" answers under it, and without one uses the bare tool
+    name (hermes_cli/plugins.py, resolve_pre_tool_block), so one "always" would
+    approve every later call of that tool. A hash of the full request (which
+    carries the arguments) limits an answer to this exact call."""
+    digest = hashlib.sha256(message.encode("utf-8")).hexdigest()[:32]
+    return f"twin-guard:{tool_name}:{digest}"
 
 
 def _forward(name):
@@ -104,7 +125,7 @@ class Guard:
 
     def __init__(self, config, conn):
         self.engine = engine.Engine(config, conn, shown_in_full=self._shown_in_full,
-                                    wrapped_tools=WRAPPED_TOOLS)
+                                    wrapped_tools=WRAPPED_TOOLS, blocked_tools=BLOCKED_TOOLS)
         self.redact = None      # Hermes's display redaction; looked up when None
         self.yolo_on = hermes_yolo_on
 
@@ -155,7 +176,8 @@ class Guard:
                 # YOLO would answer the approval without asking anyone: block instead
                 return block(f"{tool_name}: approval needed, but Hermes YOLO mode is on, "
                              "so it would not be asked; blocked")
-            return {"action": "approve", "message": check.message}
+            return {"action": "approve", "message": check.message,
+                    "rule_key": rule_key(tool_name, check.message)}
         return block(check.message)
 
     def _shown_in_full(self, text):

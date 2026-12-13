@@ -98,11 +98,12 @@ class Engine:
     names tools that carry another tool's arguments in ``arguments``, so the
     sidecar goes inside it."""
 
-    def __init__(self, config, conn, shown_in_full=None, wrapped_tools=()):
+    def __init__(self, config, conn, shown_in_full=None, wrapped_tools=(), blocked_tools=()):
         self.config = config
         self.conn = conn        # decision log (sqlite3 connection)
         self.shown_in_full = shown_in_full
         self.wrapped_tools = frozenset(wrapped_tools)
+        self.blocked_tools = frozenset(blocked_tools)   # never run, not even with approval
         self.seen = {}          # session -> seen-address mapping
         self.pending = {}       # call_id -> sidecar dict
         self.models = {}        # session -> model the harness reported
@@ -227,6 +228,9 @@ class Engine:
             return B, f"{tool}: argument check failed"
         if sidecar.KEY in args:
             return B, f"{tool}: sidecar was not removed"
+        if tool in self.blocked_tools:
+            return B, (f"{tool}: this tool is switched off for the twin and can't be "
+                       "approved; do the task another way or tell the person")
         meta = self.config["tools"].get(tool)
         seen = self.seen_for(session)
         violations, shown, unlisted, origins = [], [], [], []
