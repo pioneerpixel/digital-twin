@@ -99,6 +99,9 @@ tests on Python 3.11, 3.12 and 3.13.
 - `[a]lways` on an approval prompt adds a permanent allowlist entry. Hermes keys it on
   the tool name plus a hash of twin-guard's full message, so it covers only that exact
   request (same summary, same addresses).
+  *Correction (2026-12-12, TWIN-TDD-001 2.12):* not so. `resolve_pre_tool_block` passes
+  `rule_key=details.rule_key or tool_name`, so with no `rule_key` the entry covered
+  every call of that tool. twin-guard now sends a per-call `rule_key`.
 - YOLO mode (`_YOLO_MODE_FROZEN` or a session YOLO flag) skips the approval gate
   entirely. The twin's config must not enable it. twin-guard's blocks still apply.
 - Chat apps may turn a bare domain name with no scheme (`evil.example/x`) into a link.

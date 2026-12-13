@@ -545,21 +545,42 @@ install.
 A pre-deployment review found five gaps; each fix fails closed and has tests in
 `tests/test_review_fixes.py`.
 
-- **C1. Approval requests carry the full arguments.** The request used to hold only a
-  reason, the model's (untrusted) summary and any addresses. For a tool without
-  address arguments the person approved the summary, not the call, and Hermes keys
-  `[a]lways` on the tool name plus a hash of this text, so with no summary one
-  "always" covered every later call of that tool. Now the text adds `Arguments:` as
-  canonical JSON (sorted keys; invisible, blank and default-ignorable characters
-  written as escapes). Over 2000 characters, the call is blocked rather than asked.
-- **H2. More start-up refusals.** twin-guard refuses to start while
-  `streaming.enabled` or `display.streaming` is on, a scalar `streaming: true`
-  included (the reply would go out before the output filter), or while
-  `memory.user_profile_enabled` is not explicitly false (DC-02). When Hermes's YOLO
-  mode is on (`tools.approval._YOLO_MODE_FROZEN`), an escalation is blocked, since
-  YOLO would answer it without asking; inside Hermes, a flag that can't be read
-  counts as on. Open: the per-session YOLO flag, the approvals mode and the
-  disabled toolsets, whose 0.19.0 names are to be read on the install.
+- **C1. Approval requests carry the full arguments and their own `rule_key`.** The
+  request used to hold only a reason, the model's (untrusted) summary and any
+  addresses, and Hermes shows only that text plus `<tool> (plugin approval rule)`:
+  for a tool without address arguments the person approved the summary, not the
+  call. Now the text adds `Arguments:` as canonical JSON (sorted keys; invisible,
+  blank and default-ignorable characters written as escapes); over 2000 characters,
+  the call is blocked rather than asked. Hermes 0.19.0 stores "session" and "always"
+  answers under the directive's `rule_key`, and without one uses the bare tool name
+  (`hermes_cli/plugins.py`, `resolve_pre_tool_block`: `rule_key=details.rule_key or
+  tool_name`), so one "always" approved every later call of that tool. (TWIN-TCR-002
+  section 8 read the hash-of-message default in `request_tool_approval`, which this
+  caller never reaches.) twin-guard now sends `rule_key =
+  twin-guard:<tool>:<sha256 of the tool and its canonical arguments>`, so an answer covers
+  only that exact call; the model's summary is left out, so rewording it makes no new entry.
+- **H2. More start-up refusals, blocked tools and YOLO.** Names read from the
+  hermes-agent 0.19.0 wheel (sha256 as in ADR 0001). twin-guard refuses to start
+  while `streaming.enabled` or `display.streaming` is on (a scalar `streaming: true`
+  included; the master switch gates the per-platform flags), while
+  `memory.user_profile_enabled` is not explicitly false (DC-02; default true), or
+  while `approvals.mode` is off (YAML reads a bare `off` as false) or
+  `approvals.cron_mode` is anything but `deny` (cron sessions would answer escalations
+  without a person; a bare `off` or `yes` is a YAML bool). `approvals.mode: smart`, the default, is fine: the plugin-escalation path
+  never consults it. An escalation is blocked whenever
+  `tools.approval.is_approval_bypass_active()` is true (`--yolo`/`HERMES_YOLO_MODE`,
+  the session `/yolo` toggle, mode off); inside Hermes, an answer that can't be read
+  counts as on. The tools ADR 0001 switches off are blocked by name in the adapter
+  (`hooks.BLOCKED_TOOLS`), not escalated, whatever Hermes's toolsets say: `terminal`,
+  `process`, `read_terminal`, `close_terminal`, `execute_code`, `delegate_task`,
+  `cronjob`, `computer_use`, every `browser_*` tool (by prefix), and the file tools `read_file`,
+  `write_file`, `patch` and `search_files` until the path rule (IF-09) exists.
+- **H1. Preflight.** Hermes 0.19.0 logs a plugin that fails to import or register as
+  a warning and runs on without it (`_load_plugin`). `scripts/preflight.py`, run
+  with Hermes's Python as the twin's user before Hermes starts (systemd
+  `ExecStartPre`), loads plugins the same way and exits non-zero unless twin-guard
+  is enabled, loaded without error, fully wired (not in its fail-closed wiring) and
+  the only plugin by that name.
 - **H3. The guarded process can't rewrite the guard.** Loaded by Hermes, twin-guard
   refuses to start as root, with `db_path` inside the plugin directory, with no
   `config.yaml` at `$HERMES_HOME` (or `~/.hermes`), or when the twin's user could
@@ -587,6 +608,7 @@ A pre-deployment review found five gaps; each fix fails closed and has tests in
   the fetch tool follows to a private address.
 
 ## Implementation History
+- 2026-12-12: section 2.12: per-call `rule_key`, blocked tools, approvals refusals, YOLO via `is_approval_bypass_active`, H1 preflight; read from the 0.19.0 wheel.
 - 2026-12-12: section 2.12 (pre-deployment review fixes C1, H2, H3, M1, M2) built with tests; plugin 0.0.6. Integration homes put the decision log in `$HERMES_HOME/data/`.
 - 2026-12-12: section 2.11 (self-written memory and skills) drafted from the 0.19.0 source; background review and curator off, enforced at start-up; W1 decided (A) and built (write approval required at start-up); staging verified under 0.19.0 (TWIN-TCR-005); W2 decided (B): background review allowed, curator still refused.
 - 2026-12-12: C1, R1 and R2 decided (all A) and built: gate rule for typed addresses, `redactor.py` as `llm_execution` middleware, side-task start-up check (TWIN-TCR-004).

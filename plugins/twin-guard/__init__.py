@@ -21,7 +21,8 @@ from . import (addresses, config, decision_log, engine, gate, hooks,  # noqa: F4
 __all__ = ["addresses", "config", "decision_log", "engine", "gate", "hooks", "label",
            "output_filter", "redactor", "sanitizer",
            "sidecar", "register", "CONFIG_PATH", "side_tasks_on", "self_learning_on",
-           "write_approval_off", "streaming_on", "user_profile_on", "replaceable"]
+           "write_approval_off", "streaming_on", "user_profile_on", "replaceable",
+           "approvals_bypassed"]
 
 CONFIG_PATH = pathlib.Path(__file__).resolve().parent / "twin.toml"
 log = logging.getLogger("twin_guard")
@@ -95,6 +96,24 @@ def streaming_on(hermes_config):
         if value is not None and str(value).strip().lower() not in _OFF | {""}:
             on.append(name)
     return on
+
+
+def approvals_bypassed(hermes_config):
+    """Approval settings under which Hermes answers twin-guard's escalations
+    without a person (review H2). Mirrors tools/approval.py in Hermes 0.19.0:
+    ``approvals.mode`` off (YAML reads a bare ``off`` as false) and
+    ``approvals.cron_mode`` approve, which auto-approves in cron sessions."""
+    section = _section(hermes_config if isinstance(hermes_config, dict) else {}, "approvals")
+    found = []
+    mode = section.get("mode", "smart")
+    if mode is False or (isinstance(mode, str) and mode.strip().lower() == "off"):
+        found.append("approvals.mode")
+    cron = section.get("cron_mode", "deny")
+    # Only "deny" is accepted: YAML reads a bare off/yes/on as a bool, and Hermes
+    # maps several spellings to approve, so anything else is refused.
+    if not (isinstance(cron, str) and cron.strip().lower() == "deny"):
+        found.append("approvals.cron_mode")
+    return found
 
 
 def user_profile_on(hermes_config):
@@ -254,6 +273,12 @@ def register(ctx, config_path=None, hermes_config=None):
         if on:
             raise config.ConfigError(
                 "Hermes would send the reply before the output filter; set to false: "
+                + ", ".join(on))
+        on = approvals_bypassed(hermes)
+        if on:
+            raise config.ConfigError(
+                "Hermes would approve twin-guard's requests without asking anyone; set "
+                "approvals.mode to manual or smart and approvals.cron_mode to deny: "
                 + ", ".join(on))
         on = user_profile_on(hermes)
         if on:
