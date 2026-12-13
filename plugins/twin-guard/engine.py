@@ -9,9 +9,11 @@ errors and never fails closed by itself, because how to do that depends on the
 harness.
 """
 
+import json
 import logging
 import pathlib
 import threading
+import unicodedata
 from typing import NamedTuple, Optional
 
 from . import (addresses, config as config_mod, decision_log, gate, label,
@@ -23,6 +25,35 @@ SUMMARY_MAX = 300
 NOT_SEEN_HINT = (". Only addresses the person wrote in full, search results and links "
                  "on pages already fetched can be opened. Don't guess other addresses; "
                  "ask the person for the exact address.")
+ARGS_MAX = 2000         # longest argument text an approval request may carry (review C1)
+KEEP_TURNS = 1000       # per-turn state kept in memory; older turns are dropped
+# Invisible or blank code points outside Unicode categories C and Z: Unicode's
+# Default_Ignorable_Code_Point set (as of Unicode 15) plus blank-looking letters.
+_INVISIBLE = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
+              (0x2800, 0x2800), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0),
+              (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
+
+
+def _hidden(ch):
+    cp = ord(ch)
+    return (ch != " " and unicodedata.category(ch)[0] in "CZ") or any(
+        lo <= cp <= hi for lo, hi in _INVISIBLE)
+
+
+def shown_args(args):
+    """The call's arguments as the principal sees them in an approval request:
+    canonical JSON (sorted keys) with every invisible or blank character except a
+    plain space written as an escape, so what is shown is what runs."""
+    text = json.dumps(args, sort_keys=True, ensure_ascii=False, default=repr)
+    return "".join(
+        (f"\\u{ord(ch):04x}" if ord(ch) <= 0xFFFF else f"\\U{ord(ch):08x}")
+        if _hidden(ch) else ch for ch in text)
+
+
+def _prune(mapping):
+    """Drop the oldest entries past KEEP_TURNS (dicts keep insertion order)."""
+    while len(mapping) > KEEP_TURNS:
+        mapping.pop(next(iter(mapping)))
 
 
 class Check(NamedTuple):
@@ -77,6 +108,7 @@ class Engine:
         self.models = {}        # session -> model the harness reported
         self.traces = {}        # turn -> trace_id (decision L1: one trace per turn)
         self.open_rows = {}     # call_id -> (trace_id, span_id)
+        self.calls = {}         # turn (or session) -> tool calls checked (review M1)
         self.lock = threading.Lock()   # the harness may call from several threads
         self.redactor = redactor.Redactor(config["redact_names"]) if config else None
 
@@ -134,8 +166,21 @@ class Engine:
                          f"model {model!r} is not release {release['version']}'s "
                          f"model; bump the release before running tools")
         decision, message = self._decide(tool, args, session, side, broken)
+        cap = self.config.get("max_tool_calls_per_turn", config_mod.MAX_TOOL_CALLS_DEFAULT)
+        count = 0
+        if turn:        # no turn id: nothing to count against (never the whole session)
+            with self.lock:
+                count = self.calls[turn] = self.calls.get(turn, 0) + 1
+                _prune(self.calls)
+        if count > cap:
+            # review M1: a hard stop on runaway loops, whatever the gate said
+            decision, message = gate.Decision.BLOCK, (
+                f"{tool}: limit of {cap} tool calls in one turn reached; stop and "
+                "tell the person what is done so far")
         trace_id = self.traces.setdefault(turn, decision_log.new_trace_id()) \
             if turn else decision_log.new_trace_id()
+        with self.lock:
+            _prune(self.traces)
         span_id = decision_log.new_span_id()
         meta = self.config["tools"].get(tool)
         decision_log.open_row(
@@ -190,7 +235,12 @@ class Engine:
             if not ok or not addresses.is_allowed(seen, url):
                 violations.append(f"address not seen: {url}")
                 continue
-            origins.append(addresses.origin_of(seen, url))
+            origin = addresses.origin_of(seen, url)
+            if origin != "principal" and not addresses.is_public_host(addresses.host_of(url)):
+                # review M2: only the person may point the twin at a local or private host
+                violations.append(f"address is not on the public internet: {url}")
+                continue
+            origins.append(origin)
             if (origins[-1] == "link"
                     and addresses.host_of(url) not in self.config["link_hosts"]):
                 unlisted.append(url)    # decision K1: a page chose it, host not trusted
@@ -209,7 +259,11 @@ class Engine:
             return decision, msg
         if decision is gate.Decision.ALLOW:
             return decision, None
-        text = self._approval_text(tool, meta, side, shown, unlisted)
+        arguments = shown_args(args)
+        if len(arguments) > ARGS_MAX:
+            return B, (f"{tool}: the arguments are too long to show in full for approval "
+                       f"({len(arguments)} characters, limit {ARGS_MAX}), so it was not asked")
+        text = self._approval_text(tool, meta, side, shown, unlisted, arguments)
         if not self._shown_in_full(text):
             return B, (f"{tool}: the approval request would not be shown in full "
                        "(the harness's display redaction shortens it), so it was not asked")
@@ -224,7 +278,10 @@ class Engine:
         except Exception:  # noqa: BLE001 (can't tell: don't ask with shortened text)
             return False
 
-    def _approval_text(self, tool, meta, side, shown, unlisted=()):
+    def _approval_text(self, tool, meta, side, shown, unlisted=(), arguments=None):
+        """The approval request. It carries the full arguments (review C1): the
+        person approves the call itself, not the model's summary, and Hermes's
+        "always" answer, keyed on this text, then covers only this exact call."""
         why = ("tool metadata unknown" if meta is None
                else "not low risk: needs to be reversible, free and reach no one"
                if not gate.is_low_risk(dict(meta), self.config["budget"])
@@ -235,6 +292,8 @@ class Engine:
         if side and isinstance(side.get("summary"), str):
             summary = sanitizer.sanitize(side["summary"])[:SUMMARY_MAX]
             parts.append(f"Model's summary (untrusted): {summary}")
+        if arguments is not None:
+            parts.append(f"Arguments: {arguments}")
         for url in shown:
             parts.append(f"Address: {url}")
             if url in unlisted:

@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from tests._load import load
+from tests._load import load, example_toml
 
 tg = load()
 hooks, config = tg.hooks, tg.config
@@ -42,7 +42,7 @@ reaches = true
 """)
 URL = "https://docs.example/article"
 OFF = {"compression": {"enabled": False}, "auxiliary": {"title_generation": {"enabled": False}},
-       "memory": {"nudge_interval": 0, "write_approval": True},
+       "memory": {"nudge_interval": 0, "write_approval": True, "user_profile_enabled": False},
        "skills": {"creation_nudge_interval": 0, "write_approval": True},
        "curator": {"enabled": False}}
 SURE = {"confidence": "sure", "stage": "docs", "summary": "read the article"}
@@ -438,7 +438,7 @@ class TestRegister(unittest.TestCase):
         ctx = FakeCtx()
         with tempfile.TemporaryDirectory() as d:
             cfg = Path(d) / "twin.toml"
-            cfg.write_text((tg.CONFIG_PATH.parent / "twin.example.toml").read_text())
+            cfg.write_text(example_toml())
             tg.register(ctx, config_path=cfg, hermes_config=OFF)
             self.assertTrue((Path(d) / "twin.db").is_file())
         self.assertFalse(hasattr(ctx, "commands"))

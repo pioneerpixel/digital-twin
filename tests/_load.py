@@ -22,3 +22,12 @@ def load():
     sys.modules["twin_guard"] = module
     spec.loader.exec_module(module)
     return module
+
+
+def example_toml():
+    """``twin.example.toml`` with the decision log next to the config, for tests
+    in a temporary directory (the example itself shows an absolute path)."""
+    text = (PLUGIN_DIR / "twin.example.toml").read_text(encoding="utf-8")
+    old = 'db_path = "/var/lib/twin/twin.db"'
+    assert old in text, "update example_toml() to match twin.example.toml"
+    return text.replace(old, 'db_path = "twin.db"')

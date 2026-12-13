@@ -64,6 +64,26 @@ def _hermes_extract_pages(data):
         yield page.get("url"), page.get("content")
 
 
+def hermes_yolo_on():
+    """True when Hermes's YOLO mode would skip the approval gate (review H2).
+    Reads ``tools.approval._YOLO_MODE_FROZEN`` (named in TWIN-TCR-002, section 8).
+    Hermes's per-session YOLO flag is not read yet: its name in 0.19.0 still has
+    to be confirmed on the install. Inside Hermes, a flag that can't be read
+    counts as on (fail closed); outside Hermes (unit tests) it is off."""
+    try:
+        import hermes_cli  # noqa: F401
+    except Exception:  # noqa: BLE001 (not running inside Hermes)
+        return False
+    try:
+        from tools import approval      # Hermes 0.19.0
+        value = approval._YOLO_MODE_FROZEN
+    except Exception:  # noqa: BLE001 (can't tell: count it as on)
+        return True
+    if isinstance(value, str):
+        return value.strip().lower() not in {"", "false", "0", "no", "off"}
+    return bool(value)
+
+
 def _forward(name):
     return property(lambda self: getattr(self.engine, name),
                     lambda self, value: setattr(self.engine, name, value))
@@ -86,6 +106,7 @@ class Guard:
         self.engine = engine.Engine(config, conn, shown_in_full=self._shown_in_full,
                                     wrapped_tools=WRAPPED_TOOLS)
         self.redact = None      # Hermes's display redaction; looked up when None
+        self.yolo_on = hermes_yolo_on
 
     def seen_for(self, session_id):
         return self.engine.seen_for(session_id)
@@ -130,6 +151,10 @@ class Guard:
         if check.decision is gate.Decision.ALLOW:
             return None
         if check.decision is gate.Decision.ESCALATE:
+            if self.yolo_on():
+                # YOLO would answer the approval without asking anyone: block instead
+                return block(f"{tool_name}: approval needed, but Hermes YOLO mode is on, "
+                             "so it would not be asked; blocked")
             return {"action": "approve", "message": check.message}
         return block(check.message)
 

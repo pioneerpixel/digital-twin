@@ -1,4 +1,6 @@
 # Build a throwaway HERMES_HOME for the integration scripts (TWIN-TCR-002).
+# Run the scripts with TWIN_GUARD_TEST_HOME=1: a home under /tmp is owned by the
+# test user, so twin-guard's guard-file check (review H3) is relaxed to a warning.
 # Usage: sh setup_home.sh HOME_DIR REPO_DIR [MODEL]   (HOME_DIR is deleted and rebuilt)
 # MODEL (default it-model) is the release model. With a real model, every Hermes
 # side task ("auxiliary") is pinned to the same model and provider, so none falls
@@ -6,13 +8,13 @@
 set -eu
 H=$1; REPO=$2; MODEL=${3:-it-model}
 case "$H" in /tmp/*) ;; *) echo "HOME_DIR must be under /tmp" >&2; exit 2;; esac
-rm -rf "$H"; mkdir -p "$H/plugins"
+rm -rf "$H"; mkdir -p "$H/plugins" "$H/data"
 cp -r "$REPO/plugins/twin-guard" "$H/plugins/twin-guard"
 rm -rf "$H/plugins/twin-guard/twin.db" "$H/plugins/twin-guard/__pycache__"
 cat > "$H/plugins/twin-guard/twin.toml" <<T
 budget = 0
 agent_id = "twin"
-db_path = "twin.db"
+db_path = "$H/data/twin.db"
 verdict_command = true
 output_hosts = ["docs.example"]
 link_hosts = ["docs.example"]
@@ -53,7 +55,7 @@ compression:
 T
 # Write approval on and curator off (TWIN-TDD-001 2.11, W1 A, W2 B); twin-guard checks.
 # Nudges stay 0 here so scripts are deterministic; the twin itself may leave them on.
-printf 'memory:\n  nudge_interval: 0\n  write_approval: true\nskills:\n  creation_nudge_interval: 0\n  write_approval: true\ncurator:\n  enabled: false\n' >> "$H/config.yaml"
+printf 'memory:\n  nudge_interval: 0\n  write_approval: true\n  user_profile_enabled: false\nskills:\n  creation_nudge_interval: 0\n  write_approval: true\ncurator:\n  enabled: false\n' >> "$H/config.yaml"
 # Side tasks that skip middleware stay off (TWIN-TDD-001 R2); twin-guard checks.
 echo "auxiliary:" >> "$H/config.yaml"
 printf '  title_generation:\n    enabled: false\n' >> "$H/config.yaml"

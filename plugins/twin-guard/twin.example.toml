@@ -4,7 +4,9 @@
 
 budget = 0                      # spend budget; any cost above it needs approval
 agent_id = "twin"               # gen_ai_agent_id in the decision log
-db_path = "twin.db"             # decision log; relative paths are next to this file
+db_path = "/var/lib/twin/twin.db"   # decision log; must be outside the read-only plugin
+                                # directory, in a folder the twin's user can write (review H3)
+max_tool_calls_per_turn = 50    # hard stop on runaway loops; past it every call blocks (M1)
 verdict_command = false         # true adds /verdict in Hermes; verdict.py always works
 output_hosts = []               # hosts the reply may link to; others are defanged (SEC-03)
 link_hosts = []                 # page links to these hosts open freely; others ask (K1)

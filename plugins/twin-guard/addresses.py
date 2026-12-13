@@ -15,6 +15,7 @@ IDNA 2008 (RFC 5891). Which one to follow is an open decision.
 All functions are pure; the seen set is an immutable mapping value.
 """
 
+import ipaddress
 import re
 from types import MappingProxyType
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -92,6 +93,36 @@ def host_of(url):
     """The host of a canonical address (no port), or None."""
     key = canonical(url)
     return urlsplit(key).hostname if key is not None else None
+
+
+_LOCAL_SUFFIXES = (".localhost", ".localdomain", ".local", ".internal", ".intranet",
+                   ".lan", ".corp", ".home", ".test", ".invalid", ".arpa", ".ts.net")
+_NUMERIC_LABEL = re.compile(r"[0-9]+|0x[0-9a-f]*")
+
+
+def is_public_host(host):
+    """True if ``host`` names a place on the public internet (review M2).
+
+    Refused: IP literals that are not globally routable (loopback, private,
+    link-local, the 100.64.0.0/10 shared range Tailscale uses, multicast),
+    numeric forms some fetchers read as IPv4 (``127.1``, ``2130706433``,
+    ``0x7f.1``), single-label names and local-only suffixes. Not caught here:
+    a public name whose DNS points at a private address, and an HTTP redirect
+    the fetch tool follows to one."""
+    if not isinstance(host, str) or not host:
+        return False
+    h = host.strip("[]").rstrip(".").lower()
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        return ip.is_global and not ip.is_multicast
+    if "." not in h or h == "localhost" or h.endswith(_LOCAL_SUFFIXES):
+        return False
+    return _NUMERIC_LABEL.fullmatch(h.rsplit(".", 1)[-1]) is None
 
 
 def is_allowed(seen, url):

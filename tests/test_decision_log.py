@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests._load import load
+from tests._load import load, example_toml
 from tests.test_hooks import CFG, OFF, FakeCtx, SURE, URL, call, wired
 
 tg = load()
@@ -186,7 +186,7 @@ class TestFN20NoModelVerdict(unittest.TestCase):
         ctx = FakeCtx()
         with tempfile.TemporaryDirectory() as d:
             cfg = Path(d) / "twin.toml"
-            cfg.write_text((tg.CONFIG_PATH.parent / "twin.example.toml").read_text())
+            cfg.write_text(example_toml())
             tg.register(ctx, config_path=cfg, hermes_config=OFF)
         self.assertFalse(hasattr(ctx, "commands"))
 
@@ -216,7 +216,7 @@ class TestDB02Release(unittest.TestCase):
         ctx = FakeCtx()
         with tempfile.TemporaryDirectory() as d:
             cfg = Path(d) / "twin.toml"
-            text = (tg.CONFIG_PATH.parent / "twin.example.toml").read_text()
+            text = example_toml()
             cfg.write_text(text)
             tg.register(FakeCtx(), config_path=cfg, hermes_config=OFF)
             cfg.write_text(text.replace('policy = "', 'policy = "changed '))
@@ -290,7 +290,7 @@ class TestFN21Verdict(unittest.TestCase):
         ctx = FakeCtx()
         with tempfile.TemporaryDirectory() as d:
             cfg = Path(d) / "twin.toml"
-            text = (tg.CONFIG_PATH.parent / "twin.example.toml").read_text()
+            text = example_toml()
             cfg.write_text(text.replace("verdict_command = false", "verdict_command = true"))
             tg.register(ctx, config_path=cfg, hermes_config=OFF)
             cmd = ctx.commands["verdict"]

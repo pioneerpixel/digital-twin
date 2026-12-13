@@ -58,7 +58,7 @@ print("sidecar offered in model requests:",
       f"({len(fake.requests)} requests)")
 print("sidecar reached a tool:", any("twin" in a for _, a in calls))
 
-db = pathlib.Path(os.environ["HERMES_HOME"]) / "plugins" / "twin-guard" / "twin.db"
+db = pathlib.Path(os.environ["HERMES_HOME"]) / "data" / "twin.db"
 conn = sqlite3.connect(db); conn.row_factory = sqlite3.Row
 rows = [dict(r) for r in conn.execute("SELECT * FROM decisions ORDER BY start_time")]
 for r in rows:
